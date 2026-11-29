@@ -10,6 +10,22 @@ export const metadata: Metadata = {
         description:
             'Our favourite local winter walk loops, dog-friendly cafes, and London Christmas events to enjoy with your pup this season.',
         type: 'article',
+        url: 'https://hunters-hounds.london/guides/festive-dog-friendly-london',
+        siteName: "Hunter's Hounds",
+        locale: 'en_GB',
+        images: [
+            {
+                url: '/images/dog-walking/share-festive-guide-2026.jpg',
+                width: 1200,
+                height: 630,
+                alt: 'Festive Dog-Friendly London: the 2026 guide from Hunter\'s Hounds',
+            },
+        ],
+    },
+    twitter: {
+        card: 'summary_large_image',
+        title: 'Festive Dog-Friendly London & Highbury Guide (2026)',
+        images: ['/images/dog-walking/share-festive-guide-2026.jpg'],
     },
     alternates: { canonical: 'https://hunters-hounds.london/guides/festive-dog-friendly-london' },
 }

@@ -12,6 +12,9 @@ export async function generateMetadata() {
 
   if (domainType === 'hunters-hounds') {
     return {
+      // Without this, Next builds share-preview image addresses from
+      // http://localhost:3000, which no outside service can load.
+      metadataBase: new URL('https://hunters-hounds.london'),
       title: 'Hunter\'s Hounds - Professional Dog Walking London | Highbury Fields & Clissold Park',
       description: 'Experienced one-on-one dog walking services in London. Serving Highbury Fields and Clissold Park with personalized care for your beloved pets. Book your free meet & greet today.',
       keywords: 'dog walking London, pet care Highbury Fields, Clissold Park dog walker, professional dog walking services London, one on one dog walking, Islington dog walker, North London pet care, insured dog walker',
@@ -39,7 +42,9 @@ export async function generateMetadata() {
         siteName: 'Hunter\'s Hounds',
         images: [
           {
-            url: '/images/dog-walking/hunter-and-me.jpg',
+            // A made-to-size share card (the photo itself is portrait and
+            // was being declared as 1200x630).
+            url: '/images/dog-walking/share-hunters-hounds.jpg',
             width: 1200,
             height: 630,
             alt: 'Hunter\'s Hounds - Professional Dog Walking Services London'
@@ -50,7 +55,7 @@ export async function generateMetadata() {
         card: 'summary_large_image',
         title: 'Hunter\'s Hounds - Professional Dog Walking London',
         description: 'One-on-one dog walking in Highbury Fields & Clissold Park',
-        images: ['/images/dog-walking/hunter-and-me.jpg']
+        images: ['/images/dog-walking/share-hunters-hounds.jpg']
       },
       // No canonical here: a layout's canonical is inherited by every page
       // beneath it, which told search engines the whole site was a copy of
@@ -69,6 +74,7 @@ export async function generateMetadata() {
 
   if (domainType === 'hunter-memorial') {
     return {
+      metadataBase: new URL('https://hunterthedobermann.london'),
       title: 'Hunter\'s Memory Garden - In Loving Memory of Our Beloved Dobermann',
       description: 'A beautiful memorial celebrating the life and precious memories of Hunter, our beloved Dobermann. Browse through 2,500+ photos and videos that capture his joyful spirit and the unconditional love he brought to our family.',
       keywords: 'Hunter memorial, Dobermann memories, pet memorial, dog memorial garden, beloved pet tribute, Hunter the Dobermann',
@@ -117,6 +123,7 @@ export async function generateMetadata() {
 
   // Enhanced DutchBrat metadata for crypto SEO
   return {
+    metadataBase: new URL('https://dutchbrat.com'),
     title: 'DutchBrat - Crypto Trading Intelligence & AI Market Analysis | Real-Time Price Data',
     description: 'Professional crypto trading platform with AI-powered market briefings, real-time Bitcoin, Ethereum, and altcoin analysis. Get institutional-grade crypto insights and trading intelligence.',
     keywords: 'crypto trading, bitcoin price analysis, ethereum trading, crypto market briefings, AI crypto insights, real-time cryptocurrency data, DeFi analysis, trading intelligence, crypto research platform, blockchain analysis',
