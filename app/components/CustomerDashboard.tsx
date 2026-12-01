@@ -46,6 +46,8 @@ export default function CustomerDashboard() {
     const [selectedBookingId, setSelectedBookingId] = useState<number | null>(null);
     const [isCheckingSession, setIsCheckingSession] = useState(true);
     const [sessionNotice, setSessionNotice] = useState<string | null>(null);
+    // True when an admin opened this account with "View as client".
+    const [viewingAsAdmin, setViewingAsAdmin] = useState(false);
 
     // --- Drop back to the login view when a session expires mid-use ---
     //
@@ -72,6 +74,7 @@ export default function CustomerDashboard() {
                 if (data.authenticated && data.customer) {
                     console.log('[CustomerDashboard] Found existing session for:', data.customer.owner_name);
                     setCustomer(data.customer);
+                    setViewingAsAdmin(!!data.viewing_as_admin);
                     setView("main");
                 }
             } catch (err) {
@@ -104,6 +107,16 @@ export default function CustomerDashboard() {
         setSelectedBookingId(null);
         setSessionNotice(null);
         setView("auth");
+    };
+
+    // Leave a "View as client" session and go back to the client list.
+    const exitViewAs = async () => {
+        try {
+            await fetch('/api/dog-walking/customer-session', { method: 'DELETE' });
+        } catch (err) {
+            console.error('[CustomerDashboard] Failed to clear session cookie:', err);
+        }
+        window.location.href = '/dog-walking/admin/manage-clients';
     };
 
     const handleBookingSelect = (bookingId: number) => {
@@ -283,6 +296,28 @@ export default function CustomerDashboard() {
                     }}>
                         <p style={{ color: "#9ca3af" }}>Loading your account...</p>
                     </div>
+                </div>
+            )}
+
+            {viewingAsAdmin && customer && (
+                <div style={{
+                    position: "sticky", top: 0, zIndex: 50, display: "flex", flexWrap: "wrap", gap: "12px",
+                    alignItems: "center", justifyContent: "space-between", padding: "10px 14px", marginBottom: "16px",
+                    backgroundColor: "#92400e", border: "1px solid #f59e0b", borderRadius: "8px", color: "#fff",
+                }}>
+                    <span>
+                        <strong>Admin view:</strong> you are in {customer.owner_name}&apos;s account. Anything you
+                        change here is changed for them. Ends by itself after 30 minutes.
+                    </span>
+                    <button
+                        onClick={exitViewAs}
+                        style={{
+                            padding: "6px 14px", backgroundColor: "#fff", color: "#92400e", border: "none",
+                            borderRadius: "6px", fontWeight: "bold", cursor: "pointer",
+                        }}
+                    >
+                        Exit
+                    </button>
                 </div>
             )}
 

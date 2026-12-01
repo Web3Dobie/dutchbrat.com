@@ -233,7 +233,15 @@ export async function GET(request: NextRequest) {
 
             console.log(`[Customer Session] Retrieved session for: ${customer.owner_name}`);
 
-            const response = NextResponse.json({ authenticated: true, customer });
+            const payload = verifySession(request.cookies.get(COOKIE_NAME)?.value, 'customer');
+            // An admin looking at this account through "View as client".
+            const viewingAsAdmin = !!payload?.via_admin;
+
+            const response = NextResponse.json({
+                authenticated: true,
+                customer,
+                ...(viewingAsAdmin ? { viewing_as_admin: true } : {}),
+            });
 
             // Sliding expiry: once a session is past its halfway point, reissue
             // it. A client who uses the site every few weeks is then never
@@ -241,8 +249,10 @@ export async function GET(request: NextRequest) {
             // still has to prove the mailbox when they come back. Without this,
             // everyone re-authenticates every 90 days regardless — which is
             // tolerable, but there is no reason to make a regular do it.
-            const payload = verifySession(request.cookies.get(COOKIE_NAME)?.value, 'customer');
-            if (payload) {
+            //
+            // Never for a "View as client" session: renewing it would turn the
+            // admin's 30-minute look into an ordinary 90-day client login.
+            if (payload && !viewingAsAdmin) {
                 const remaining = payload.exp - Math.floor(Date.now() / 1000);
                 if (remaining < CUSTOMER_TTL_SECONDS / 2) {
                     response.cookies.set(

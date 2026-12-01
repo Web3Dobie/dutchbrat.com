@@ -30,6 +30,11 @@ export interface SessionPayload {
     participant_id?: number;
     /** Admin username, for attributing actions in logs. */
     username?: string;
+    /**
+     * Set on a customer session that an admin opened with "View as client",
+     * to the admin's username. Such a session is short and never renewed.
+     */
+    via_admin?: string;
     /** Issued-at and expiry, both epoch seconds. */
     iat: number;
     exp: number;
@@ -133,6 +138,9 @@ export const HUNTER_COOKIE = 'hunter-auth';
 export const HELPING_PAWS_COOKIE = 'helping-paws-auth';
 
 export const SESSION_TTL_SECONDS = 60 * 60 * 24 * 7; // 7 days — admin, hunter, helping-paws
+
+/** How long an admin's "View as client" session lasts. Never extended. */
+export const VIEW_AS_TTL_SECONDS = 60 * 30; // 30 minutes
 
 /**
  * Customer sessions last far longer than the staff ones, deliberately.

@@ -73,6 +73,28 @@ export default function ClientManagement() {
     }, [currentPage, searchTerm]);
 
     // API Functions
+    // Open a client's account as that client (admin only, 30 minutes).
+    // The tab is opened first, inside the click, or phones block it as a pop-up.
+    const viewAsClient = async (client: Client) => {
+        const tab = window.open("", "_blank");
+        try {
+            const r = await fetch("/api/dog-walking/admin/view-as", {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({ owner_id: client.id }),
+            });
+            if (!r.ok) {
+                const j = await r.json().catch(() => ({}));
+                throw new Error(j.error ?? `Could not open the account (${r.status})`);
+            }
+            if (tab) tab.location.href = "/my-account";
+            else window.location.href = "/my-account";
+        } catch (e) {
+            tab?.close();
+            setError(e instanceof Error ? e.message : "Could not open the account");
+        }
+    };
+
     const fetchClients = async () => {
         try {
             setLoading(true);
@@ -419,6 +441,13 @@ export default function ClientManagement() {
                                         >
                                             Edit
                                         </button>
+                                        <button
+                                            style={{ ...styles.editButton, marginLeft: "8px", backgroundColor: "#92400e" }}
+                                            onClick={() => viewAsClient(client)}
+                                            title="Open this client's account as they see it"
+                                        >
+                                            View as client
+                                        </button>
                                     </td>
                                 </tr>
                             ))}
@@ -461,12 +490,20 @@ export default function ClientManagement() {
                                         <span style={{ color: "#6b7280", fontSize: "12px", marginRight: "8px" }}>#{client.id}</span>
                                         <span style={{ color: "#fff", fontWeight: "bold", fontSize: "17px" }}>{client.owner_name}</span>
                                     </div>
-                                    <button
-                                        style={styles.editButton}
-                                        onClick={() => setEditingClient(client)}
-                                    >
-                                        Edit
-                                    </button>
+                                    <div style={{ display: "flex", gap: "8px", flexShrink: 0 }}>
+                                        <button
+                                            style={styles.editButton}
+                                            onClick={() => setEditingClient(client)}
+                                        >
+                                            Edit
+                                        </button>
+                                        <button
+                                            style={{ ...styles.editButton, backgroundColor: "#92400e" }}
+                                            onClick={() => viewAsClient(client)}
+                                        >
+                                            View as
+                                        </button>
+                                    </div>
                                 </div>
 
                                 {/* Contact */}
