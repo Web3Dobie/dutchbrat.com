@@ -435,19 +435,22 @@ export default function ClientManagement() {
                                         </div>
                                     </td>
                                     <td style={styles.td}>
-                                        <button
-                                            style={styles.editButton}
-                                            onClick={() => setEditingClient(client)}
-                                        >
-                                            Edit
-                                        </button>
-                                        <button
-                                            style={{ ...styles.editButton, marginLeft: "8px", backgroundColor: "#92400e" }}
-                                            onClick={() => viewAsClient(client)}
-                                            title="Open this client's account as they see it"
-                                        >
-                                            View as client
-                                        </button>
+                                        {/* Two buttons of one width, stacked and left-aligned */}
+                                        <div style={{ display: "flex", flexDirection: "column", gap: "6px", width: "84px" }}>
+                                            <button
+                                                style={{ ...styles.editButton, width: "100%", padding: "8px 0" }}
+                                                onClick={() => setEditingClient(client)}
+                                            >
+                                                Edit
+                                            </button>
+                                            <button
+                                                style={{ ...styles.editButton, width: "100%", padding: "8px 0", backgroundColor: "#059669" }}
+                                                onClick={() => viewAsClient(client)}
+                                                title="Open this client's account as they see it"
+                                            >
+                                                View as
+                                            </button>
+                                        </div>
                                     </td>
                                 </tr>
                             ))}
@@ -492,13 +495,13 @@ export default function ClientManagement() {
                                     </div>
                                     <div style={{ display: "flex", gap: "8px", flexShrink: 0 }}>
                                         <button
-                                            style={styles.editButton}
+                                            style={{ ...styles.editButton, width: "84px", padding: "8px 0" }}
                                             onClick={() => setEditingClient(client)}
                                         >
                                             Edit
                                         </button>
                                         <button
-                                            style={{ ...styles.editButton, backgroundColor: "#92400e" }}
+                                            style={{ ...styles.editButton, width: "84px", padding: "8px 0", backgroundColor: "#059669" }}
                                             onClick={() => viewAsClient(client)}
                                         >
                                             View as
