@@ -45,7 +45,32 @@ export default function ClientMediaPage() {
     const [error, setError] = useState<string | null>(null);
     const [successMessage, setSuccessMessage] = useState<string | null>(null);
     const [optimizationInProgress, setOptimizationInProgress] = useState(false);
-    const [videosQueued, setVideosQueued] = useState(0);
+    const [videosRemaining, setVideosRemaining] = useState(0);
+    const [videosOptimized, setVideosOptimized] = useState(0);
+    const [videosFailed, setVideosFailed] = useState(0);
+
+    const applyOptimisationStatus = (data: any) => {
+        setOptimizationInProgress(data.optimizationInProgress ?? false);
+        setVideosRemaining(data.videosRemaining ?? data.videosQueued ?? 0);
+        setVideosOptimized(data.videosOptimized ?? 0);
+        setVideosFailed(data.videosFailed ?? 0);
+    };
+
+    // While a pass is running, keep the banner honest without pressing Scan.
+    useEffect(() => {
+        if (!optimizationInProgress) return;
+        const timer = setInterval(async () => {
+            try {
+                const response = await fetch("/api/dog-walking/admin/client-media/scan");
+                if (!response.ok) return;
+                const data = await response.json();
+                if (data.success) applyOptimisationStatus(data);
+            } catch {
+                // A missed poll is harmless; the next one will catch up.
+            }
+        }, 15000);
+        return () => clearInterval(timer);
+    }, [optimizationInProgress]);
 
     // For assigning files
     const [assigningFile, setAssigningFile] = useState<string | null>(null);
@@ -202,8 +227,7 @@ export default function ClientMediaPage() {
 
             if (data.success) {
                 setPendingFiles(data.pending || []);
-                setOptimizationInProgress(data.optimizationInProgress ?? false);
-                setVideosQueued(data.videosQueued ?? 0);
+                applyOptimisationStatus(data);
                 if (data.total === 0 && !data.optimizationInProgress) {
                     setSuccessMessage("No new files to assign");
                     setTimeout(() => setSuccessMessage(null), 3000);
@@ -448,7 +472,8 @@ export default function ClientMediaPage() {
                 }}>
                     <span style={{ fontSize: "1.2rem" }}>⚙️</span>
                     <p style={{ color: "#93c5fd", margin: 0 }}>
-                        Optimising {videosQueued} video{videosQueued !== 1 ? 's' : ''} for streaming in the background. The page is fully usable — scan again to check progress.
+                        Optimising videos for streaming in the background: {videosOptimized} done, {videosRemaining} to go
+                        {videosFailed > 0 ? `, ${videosFailed} failed` : ''}. The page is fully usable and this count updates by itself.
                     </p>
                 </div>
             )}

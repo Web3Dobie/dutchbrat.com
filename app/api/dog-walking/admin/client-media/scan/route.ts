@@ -17,32 +17,96 @@ import {
 // Database connection
 const pool = getPool();
 
+const CLIENT_MEDIA_DIR = "/app/client-media";
+const ORIGINALS_DIR = path.join(CLIENT_MEDIA_DIR, "originals");
+
 // Background optimization state — persists between requests in same process
 let optimizationRunning = false;
-let optimizationStats = { queued: 0, completed: 0, failed: 0 };
+let optimizationStats = { completed: 0, failed: 0 };
+// Files this pass has already tried and failed on. Without it the follow-up
+// look for late arrivals would retry a broken file for ever.
+let failedThisPass = new Set<string>();
+// Everything this pass has tried, whatever the outcome: a file is attempted
+// once per pass, so a success that somehow left no marker cannot loop either.
+let attemptedThisPass = new Set<string>();
 
-async function runBackgroundOptimization(videos: Array<{ filename: string; filePath: string }>) {
-    optimizationRunning = true;
-    optimizationStats = { queued: videos.length, completed: 0, failed: 0 };
+type QueuedVideo = { filename: string; filePath: string };
+
+// An upload still arriving by SFTP keeps changing; encoding it now would
+// produce a cut-off video. Leave anything touched in the last minute.
+const SETTLE_MS = 60_000;
+
+/** Original videos that have no current "optimised" marker. */
+async function findUnoptimizedVideos(): Promise<{ ready: QueuedVideo[]; stillArriving: number }> {
+    const ready: QueuedVideo[] = [];
+    let stillArriving = 0;
+    for (const filename of await fs.readdir(ORIGINALS_DIR)) {
+        const ext = path.extname(filename).toLowerCase();
+        if (!VIDEO_EXTENSIONS.includes(ext)) continue;
+        const filePath = path.join(ORIGINALS_DIR, filename);
+        try {
+            const stats = await fs.stat(filePath);
+            if (stats.isDirectory()) continue;
+            if (await hasCurrentMarker(filename)) continue;
+            if (Date.now() - stats.mtimeMs < SETTLE_MS) stillArriving++;
+            else ready.push({ filename, filePath });
+        } catch (err) {
+            console.warn(`Could not check video ${filename}:`, err);
+        }
+    }
+    return { ready, stillArriving };
+}
+
+async function optimizeOne({ filename, filePath }: QueuedVideo) {
+    attemptedThisPass.add(filename);
     try {
-        for (const { filename, filePath } of videos) {
-            try {
-                // Already fine on disk (e.g. produced by the batch script, which
-                // writes no markers)? Record that and move on without encoding.
-                if (await alreadyOptimised(filePath, path.join(OPTIMIZED_DIR, filename))) {
-                    await markVideoOptimized(filename);
-                    optimizationStats.completed++;
-                    continue;
-                }
-                // No HTTP request is waiting on this, so each file gets the
-                // full per-file ceiling rather than a slice of a request budget.
-                const result = await optimizeVideoForStreaming(filePath, filename, PER_FILE_TIMEOUT_MS);
-                if (result.success) optimizationStats.completed++;
-                else optimizationStats.failed++;
-            } catch (error) {
-                console.error(`Background optimisation failed for ${filename}:`, error);
-                optimizationStats.failed++;
+        // Already fine on disk (e.g. produced by the batch script, which
+        // writes no markers)? Record that and move on without encoding.
+        if (await alreadyOptimised(filePath, path.join(OPTIMIZED_DIR, filename))) {
+            await markVideoOptimized(filename);
+            optimizationStats.completed++;
+            return;
+        }
+        // No HTTP request is waiting on this, so each file gets the
+        // full per-file ceiling rather than a slice of a request budget.
+        const result = await optimizeVideoForStreaming(filePath, filename, PER_FILE_TIMEOUT_MS);
+        if (result.success) {
+            optimizationStats.completed++;
+        } else {
+            optimizationStats.failed++;
+            failedThisPass.add(filename);
+        }
+    } catch (error) {
+        console.error(`Background optimisation failed for ${filename}:`, error);
+        optimizationStats.failed++;
+        failedThisPass.add(filename);
+    }
+}
+
+/**
+ * One pass keeps going until nothing is left. Videos uploaded while it runs
+ * used to be skipped: a Scan during a pass registered them but could not queue
+ * them, and they stayed unencoded until somebody pressed Scan again afterwards.
+ * So the pass looks at the folder again each time it runs dry.
+ */
+async function runBackgroundOptimization() {
+    optimizationRunning = true;
+    optimizationStats = { completed: 0, failed: 0 };
+    failedThisPass = new Set();
+    attemptedThisPass = new Set();
+    try {
+        for (;;) {
+            const { ready, stillArriving } = await findUnoptimizedVideos();
+            const todo = ready.filter(v => !attemptedThisPass.has(v.filename));
+            if (todo.length === 0) {
+                if (stillArriving === 0) break;
+                // Something is mid-upload: give it time to finish, then look again.
+                await new Promise(resolve => setTimeout(resolve, 30_000));
+                continue;
             }
+            // One at a time, and re-read the folder after each, so the order
+            // never goes stale and a file deleted meanwhile is simply not seen.
+            await optimizeOne(todo[0]);
         }
     } finally {
         // Always release the flag, or one bad file would block every later scan
@@ -51,8 +115,19 @@ async function runBackgroundOptimization(videos: Array<{ filename: string; fileP
     }
 }
 
-const CLIENT_MEDIA_DIR = "/app/client-media";
-const ORIGINALS_DIR = path.join(CLIENT_MEDIA_DIR, "originals");
+/** What the admin page shows: real progress, not the size of the first batch. */
+async function optimizationStatus() {
+    const { ready, stillArriving } = await findUnoptimizedVideos();
+    const remaining = ready.filter(v => !failedThisPass.has(v.filename)).length + stillArriving;
+    return {
+        optimizationInProgress: optimizationRunning,
+        videosRemaining: remaining,
+        videosOptimized: optimizationStats.completed,
+        videosFailed: optimizationStats.failed,
+        // Kept for older copies of the page still open in a browser tab.
+        videosQueued: remaining,
+    };
+}
 
 // Supported file extensions
 const IMAGE_EXTENSIONS = [".jpg", ".jpeg", ".png", ".gif", ".webp", ".heic"];
@@ -119,6 +194,19 @@ function parseDateFromFilename(filename: string): Date | null {
     return null;
 }
 
+// GET - optimisation progress only (the page polls this while a pass runs)
+export async function GET(request: NextRequest) {
+    if (!isAuthenticated(request)) {
+        return unauthorizedResponse();
+    }
+    try {
+        return NextResponse.json({ success: true, ...(await optimizationStatus()) });
+    } catch (error) {
+        console.error("Failed to read optimisation status:", error);
+        return NextResponse.json({ error: "Failed to read optimisation status" }, { status: 500 });
+    }
+}
+
 // POST - Scan folder for new/unassigned files
 export async function POST(request: NextRequest) {
     if (!isAuthenticated(request)) {
@@ -140,31 +228,16 @@ export async function POST(request: NextRequest) {
             });
         }
 
-        // FIRST PASS: Collect unoptimized videos and start background optimization
-        const allFiles = await fs.readdir(ORIGINALS_DIR);
-        const unoptimizedVideos: Array<{ filename: string; filePath: string }> = [];
-
-        for (const filename of allFiles) {
-            const ext = path.extname(filename).toLowerCase();
-            if (!VIDEO_EXTENSIONS.includes(ext)) continue;
-
-            const filePath = path.join(ORIGINALS_DIR, filename);
-            try {
-                const stats = await fs.stat(filePath);
-                if (stats.isDirectory()) continue;
-                if (!(await hasCurrentMarker(filename))) {
-                    unoptimizedVideos.push({ filename, filePath });
-                }
-            } catch (err) {
-                console.warn(`Could not check video ${filename}:`, err);
+        // FIRST PASS: start background optimisation if there is anything to do.
+        // If a pass is already running it will find new arrivals by itself.
+        if (!optimizationRunning) {
+            const { ready, stillArriving } = await findUnoptimizedVideos();
+            if (ready.length > 0 || stillArriving > 0) {
+                // Fire in background — does not block the response
+                runBackgroundOptimization().catch(err =>
+                    console.error('Background video optimization error:', err)
+                );
             }
-        }
-
-        // Fire optimization in background — does not block the response
-        if (unoptimizedVideos.length > 0 && !optimizationRunning) {
-            runBackgroundOptimization(unoptimizedVideos).catch(err =>
-                console.error('Background video optimization error:', err)
-            );
         }
 
         // SECOND PASS: Process pending files for assignment
@@ -238,9 +311,7 @@ export async function POST(request: NextRequest) {
             success: true,
             pending: pendingFiles,
             total: pendingFiles.length,
-            optimizationInProgress: optimizationRunning,
-            videosQueued: optimizationStats.queued,
-            videosOptimized: optimizationStats.completed,
+            ...(await optimizationStatus()),
         });
 
     } catch (error) {
