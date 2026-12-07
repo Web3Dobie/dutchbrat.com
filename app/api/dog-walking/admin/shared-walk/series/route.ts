@@ -11,6 +11,7 @@ import {
     attachSide, syncSharedWalkCalendar, validDuration, partnerSlot, overlapNote,
     Refusal, type Align, type Half,
 } from "@/lib/sharedWalkBooking";
+import { setBookingActor, adminActor } from "@/lib/bookingHistory";
 
 // Admin only: turn every upcoming walk of a recurring series into a shared
 // walk with a second household.
@@ -85,6 +86,7 @@ export async function POST(request: NextRequest) {
 
     try {
         await client.query("BEGIN");
+        await setBookingActor(client, adminActor(request));
 
         const seriesResult = await client.query(
             `SELECT bs.*, o.owner_name

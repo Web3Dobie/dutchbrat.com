@@ -7,6 +7,7 @@ import { format } from "date-fns";
 import { TZDate } from "@date-fns/tz";
 import { isAuthenticated, unauthorizedResponse } from "@/lib/auth";
 import { getServiceDisplayName } from "@/lib/serviceTypes";
+import { setBookingActor, adminActor } from "@/lib/bookingHistory";
 
 const pool = getPool();
 
@@ -47,6 +48,7 @@ export async function PUT(
 
         try {
             await client.query('BEGIN');
+            await setBookingActor(client, adminActor(request));
 
             // First, get booking details for email and notifications
             const checkQuery = `

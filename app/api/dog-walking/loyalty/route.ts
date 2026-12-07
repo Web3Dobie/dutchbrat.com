@@ -2,6 +2,7 @@ import { NextResponse, type NextRequest } from "next/server";
 import { getPool } from '@/lib/database';
 import { getRewardTier } from '@/lib/pricing';
 import { requireOwner } from '@/lib/customerAuth';
+import { setBookingActor, clientActor } from '@/lib/bookingHistory';
 
 export const dynamic = 'force-dynamic';
 
@@ -145,6 +146,7 @@ export async function POST(request: NextRequest) {
 
     try {
         await client.query('BEGIN');
+        await setBookingActor(client, clientActor(request, 'loyalty card redeemed'));
 
         // 1. Compute qualifying walks and cards
         const cardsQuery = `

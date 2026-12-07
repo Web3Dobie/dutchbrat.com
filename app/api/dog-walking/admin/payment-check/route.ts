@@ -1,5 +1,6 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { getPool } from '@/lib/database';
+import { markBookingsPaid, systemActor } from '@/lib/bookingHistory';
 import { fetchUnreadRevolutEmails } from '@/lib/emailPoller';
 import { parseRevolutEmail } from '@/lib/paymentParser';
 import { matchPaymentToOwner, type MatchedBooking } from '@/lib/paymentMatcher';
@@ -94,10 +95,7 @@ export async function POST(request: NextRequest) {
 
                 if (bookingsToPay.length > 0) {
                     const bookingIds = bookingsToPay.map(b => b.id);
-                    await pool.query(
-                        `UPDATE hunters_hounds.bookings SET status = 'completed & paid' WHERE id = ANY($1)`,
-                        [bookingIds]
-                    );
+                    await markBookingsPaid(pool, bookingIds, systemActor('payment-check', 'bank payment matched to client'));
                 }
 
                 const paidTotal = bookingsToPay.reduce((s, b) => s + b.price_pounds, 0);

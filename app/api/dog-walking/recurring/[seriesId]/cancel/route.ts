@@ -7,6 +7,7 @@ import { getServiceDisplayName } from "@/lib/serviceTypes";
 import { getPool } from '@/lib/database';
 import { getCalendar, getCalendarId } from '@/lib/googleCalendar';
 import { resolveSeriesActor } from '@/lib/bookingActor';
+import { setBookingActor, adminActor, clientActor } from '@/lib/bookingHistory';
 
 // --- Database Connection ---
 const pool = getPool();
@@ -63,6 +64,7 @@ export async function POST(request: NextRequest, { params }: RouteParams) {
 
     try {
         await client.query('BEGIN');
+        await setBookingActor(client, actor.kind === 'admin' ? adminActor(request) : clientActor(request));
 
         // Verify series exists and get details
         const seriesResult = await client.query(

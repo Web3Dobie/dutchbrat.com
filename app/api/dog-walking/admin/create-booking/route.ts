@@ -11,6 +11,7 @@ import { normalizeServiceType, getServiceDisplayName } from "@/lib/serviceTypes"
 import { generateCalendarEvent, type CalendarEventData } from "@/lib/calendarEvents";
 import { getPool } from '@/lib/database';
 import { getCalendar, getCalendarId } from '@/lib/googleCalendar';
+import { setBookingActor, adminActor } from '@/lib/bookingHistory';
 
 // --- Database Connection ---
 const pool = getPool();
@@ -110,6 +111,7 @@ export async function POST(request: NextRequest) {
 
         try {
             await client.query('BEGIN');
+            await setBookingActor(client, adminActor(request));
 
             // --- 1. Fetch customer and dog details ---
             const customerQuery = `

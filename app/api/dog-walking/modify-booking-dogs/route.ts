@@ -9,6 +9,7 @@ import { getPool } from '@/lib/database';
 import { getCalendar, getCalendarId } from '@/lib/googleCalendar';
 import { requireOwner } from '@/lib/customerAuth';
 import { SHARED_WALK_LOCKED_MESSAGE } from '@/lib/sharedWalk';
+import { setBookingActor, clientActor } from '@/lib/bookingHistory';
 
 // Database Connection
 const pool = getPool();
@@ -49,6 +50,7 @@ export async function POST(request: NextRequest) {
 
     try {
         await client.query("BEGIN");
+        await setBookingActor(client, clientActor(request));
 
         // Fetch the current booking details with owner info
         const bookingQuery = `

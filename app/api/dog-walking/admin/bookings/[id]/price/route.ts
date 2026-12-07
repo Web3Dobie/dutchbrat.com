@@ -2,6 +2,7 @@ import { NextResponse, type NextRequest } from "next/server";
 import { getPool } from '@/lib/database';
 import { sendTelegramNotification } from "@/lib/telegram";
 import { isAuthenticated, unauthorizedResponse } from "@/lib/auth";
+import { setBookingActor, adminActor } from "@/lib/bookingHistory";
 
 const pool = getPool();
 
@@ -40,6 +41,7 @@ export async function PUT(
 
         try {
             await client.query('BEGIN');
+            await setBookingActor(client, adminActor(request));
 
             // First, verify booking exists and is not 'completed & paid'
             const checkQuery = `

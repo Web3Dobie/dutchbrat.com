@@ -9,6 +9,7 @@ import { getCalendar, getCalendarId } from '@/lib/googleCalendar';
 import { calculateCancellationFee, describeCancellationFee } from '@/lib/cancellationPolicy';
 import { getOwnerIdFromSession } from '@/lib/customerAuth';
 import { isAuthenticated } from '@/lib/auth';
+import { setBookingActor, adminActor, clientActor, linkActor } from '@/lib/bookingHistory';
 
 // --- Initialization ---
 
@@ -28,6 +29,7 @@ interface CancelRequest {
 
 interface BookingRow {
     id: number;
+    owner_id: number;
     google_event_id: string;
     start_time: string;
     end_time: string;
@@ -95,7 +97,7 @@ export async function POST(request: NextRequest) {
             const selectByTokenQuery = `
                 SELECT
                     b.id, b.google_event_id, b.start_time, b.end_time, b.service_type,
-                    b.series_id, b.series_index, b.booking_type, b.price_pounds, b.shared_walk_id,
+                    b.series_id, b.series_index, b.booking_type, b.price_pounds, b.shared_walk_id, b.owner_id,
                     o.owner_name, o.phone, o.email,
                     d1.dog_name AS dog_name_1, d2.dog_name AS dog_name_2
                 FROM hunters_hounds.bookings b
@@ -111,7 +113,7 @@ export async function POST(request: NextRequest) {
             const selectByIdQuery = `
                 SELECT
                     b.id, b.google_event_id, b.start_time, b.end_time, b.service_type,
-                    b.series_id, b.series_index, b.booking_type, b.price_pounds, b.shared_walk_id,
+                    b.series_id, b.series_index, b.booking_type, b.price_pounds, b.shared_walk_id, b.owner_id,
                     o.owner_name, o.phone, o.email,
                     d1.dog_name AS dog_name_1, d2.dog_name AS dog_name_2
                 FROM hunters_hounds.bookings b
@@ -166,6 +168,16 @@ export async function POST(request: NextRequest) {
         }
 
         // --- 3. Update Database Status ---
+        // Tell the booking history who is cancelling. The email link proves
+        // only that someone had the email, so it is recorded as the link.
+        await setBookingActor(
+            client,
+            data.cancellation_token
+                ? linkActor(request, booking.owner_id, 'email cancellation link')
+                : cancelAsAdmin
+                    ? adminActor(request)
+                    : clientActor(request, 'client dashboard')
+        );
         const updateQuery = `
             UPDATE hunters_hounds.bookings
             SET status = 'cancelled',

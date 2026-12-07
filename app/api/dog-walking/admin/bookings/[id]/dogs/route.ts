@@ -9,6 +9,7 @@ import { getServiceDisplayName } from "@/lib/serviceTypes";
 import { getPool } from '@/lib/database';
 
 import { getCalendar, getCalendarId } from '@/lib/googleCalendar';
+import { setBookingActor, adminActor } from '@/lib/bookingHistory';
 
 const pool = getPool();
 const calendar = getCalendar();
@@ -44,6 +45,7 @@ export async function PUT(
 
     try {
         await client.query("BEGIN");
+        await setBookingActor(client, adminActor(request));
 
         const bookingQuery = `
             SELECT

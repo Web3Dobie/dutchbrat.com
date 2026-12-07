@@ -10,6 +10,7 @@ import {
     attachSide, syncSharedWalkCalendar, validSide, validDuration, partnerSlot, overlapNote,
     Refusal, type Align, type Half, type Side,
 } from "@/lib/sharedWalkBooking";
+import { setBookingActor, adminActor } from "@/lib/bookingHistory";
 
 // Admin only: book a shared walk — two dogs from two households, one walk.
 //
@@ -85,6 +86,7 @@ export async function POST(request: NextRequest) {
 
     try {
         await client.query("BEGIN");
+        await setBookingActor(client, adminActor(request));
 
         const shared = await client.query(
             `INSERT INTO hunters_hounds.shared_walks (created_by, notes) VALUES ('admin', $1) RETURNING id`,

@@ -10,6 +10,7 @@ import { getPool } from "@/lib/database";
 import { getCalendar, getCalendarId } from "@/lib/googleCalendar";
 import { TRAVEL_BUFFER } from "@/lib/constants";
 import { isoDayOfWeek, shiftWithinWeek } from "@/lib/seriesSchedule";
+import { setBookingActor, adminActor } from "@/lib/bookingHistory";
 
 const TIMEZONE = "Europe/London";
 const pool = getPool();
@@ -89,6 +90,7 @@ export async function POST(request: NextRequest, { params }: RouteParams) {
 
     try {
         await client.query("BEGIN");
+        await setBookingActor(client, adminActor(request));
 
         const seriesResult = await client.query(
             `SELECT bs.*, o.owner_name, o.email, o.phone, o.address, o.extended_travel_time,

@@ -9,6 +9,7 @@ import { generateCalendarEvent, type CalendarEventData } from "@/lib/calendarEve
 import { getPool } from '@/lib/database';
 import { getCalendar, getCalendarId } from '@/lib/googleCalendar';
 import { isAuthenticated, unauthorizedResponse } from "@/lib/auth";
+import { setBookingActor, adminActor } from "@/lib/bookingHistory";
 
 // Database Connection
 const pool = getPool();
@@ -67,6 +68,7 @@ export async function POST(request: NextRequest) {
 
     try {
         await client.query("BEGIN");
+        await setBookingActor(client, adminActor(request));
 
         // First, fetch the current booking details
         const bookingQuery = `

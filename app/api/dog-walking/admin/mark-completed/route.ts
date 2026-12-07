@@ -2,6 +2,7 @@ import { NextResponse, type NextRequest } from "next/server";
 import { getPool } from '@/lib/database';
 import { sendTelegramNotification } from "@/lib/telegram";
 import { isAuthenticated, unauthorizedResponse } from "@/lib/auth";
+import { setBookingActor, adminActor } from "@/lib/bookingHistory";
 
 const pool = getPool();
 
@@ -29,6 +30,7 @@ export async function POST(request: NextRequest) {
 
         try {
             await client.query('BEGIN');
+            await setBookingActor(client, adminActor(request));
 
             // First, validate that all bookings exist and are in 'confirmed' status
             const validateQuery = `

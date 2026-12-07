@@ -14,6 +14,7 @@ import { getPool } from '@/lib/database';
 import { getCalendar, getCalendarId } from '@/lib/googleCalendar';
 import { getWalkLimitForDate } from '@/lib/walkLimit';
 import { requireOwner } from '@/lib/customerAuth';
+import { setBookingActor, clientActor } from '@/lib/bookingHistory';
 
 // --- Database Connection ---
 const pool = getPool();
@@ -249,6 +250,7 @@ export async function POST(request: NextRequest) {
 
         try {
             await client.query('BEGIN');
+            await setBookingActor(client, clientActor(request));
 
             // --- NEW: Validate secondary address if provided ---
             if (secondary_address_id) {

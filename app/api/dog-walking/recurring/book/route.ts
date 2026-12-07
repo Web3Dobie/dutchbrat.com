@@ -10,6 +10,7 @@ import { generateCalendarEvent, type CalendarEventData } from "@/lib/calendarEve
 import { getPool } from '@/lib/database';
 import { getCalendar, getCalendarId } from '@/lib/googleCalendar';
 import { getWalkLimitForDate } from '@/lib/walkLimit';
+import { setBookingActor, adminActor, clientActor } from '@/lib/bookingHistory';
 
 // --- Configuration ---
 const TIMEZONE = "Europe/London";
@@ -107,6 +108,7 @@ export async function POST(request: NextRequest) {
         }
 
         await client.query('BEGIN');
+        await setBookingActor(client, actor.kind === 'admin' ? adminActor(request) : clientActor(request));
 
         // Normalize service type
         const normalizedServiceType = normalizeServiceType(service_type);

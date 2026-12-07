@@ -86,8 +86,9 @@ BEGIN
                 END IF;
             END LOOP;
 
-            -- Nothing but updated_at moved: not an event.
-            IF v_changes = '{}'::jsonb THEN
+            -- Nothing but updated_at moved, or only the calendar event id was
+            -- stored after the booking was written: not an event.
+            IF (v_changes - 'google_event_id') = '{}'::jsonb THEN
                 RETURN NULL;
             END IF;
 

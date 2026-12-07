@@ -51,7 +51,7 @@ interface SecondaryAddress {
     is_active: boolean;
 }
 
-type ModalType = 'reschedule' | 'cancel' | 'modify-dogs' | 'modify-address' | 'mark-completed' | 'mark-confirmed' | 'mark-no-show' | 'add-note' | 'walk-limit-override' | null;
+type ModalType = 'reschedule' | 'cancel' | 'modify-dogs' | 'modify-address' | 'mark-completed' | 'mark-confirmed' | 'mark-no-show' | 'add-note' | 'walk-limit-override' | 'history' | null;
 
 export default function ManageBookings() {
     // Core state
@@ -67,6 +67,28 @@ export default function ManageBookings() {
     const [actionBooking, setActionBooking] = useState<EditableBooking | null>(null);
     const [modalLoading, setModalLoading] = useState(false);
     const [modalError, setModalError] = useState<string | null>(null);
+
+    // History modal state
+    const [historyData, setHistoryData] = useState<{
+        booked_at: string | null;
+        history_began: string;
+        complete: boolean;
+        events: { id: string; when: string; action: string; who: string; details: string[] }[];
+    } | null>(null);
+
+    const fetchHistory = async (bookingId: number) => {
+        setHistoryData(null);
+        setModalLoading(true);
+        try {
+            const response = await fetch(`/api/dog-walking/admin/bookings/${bookingId}/history`, { credentials: 'include' });
+            if (!response.ok) throw new Error("Failed to load history");
+            setHistoryData(await response.json());
+        } catch (err: any) {
+            setModalError("Could not load the history for this booking.");
+        } finally {
+            setModalLoading(false);
+        }
+    };
 
     // Reschedule modal state
     const [rescheduleDate, setRescheduleDate] = useState<string>('');
@@ -213,6 +235,10 @@ export default function ManageBookings() {
 
         if (modal === 'walk-limit-override') {
             fetchWalkLimitOverrides(booking);
+        }
+
+        if (modal === 'history') {
+            fetchHistory(booking.id);
         }
     };
 
@@ -824,6 +850,8 @@ export default function ManageBookings() {
             <option value="mark-confirmed">Mark as Confirmed</option>
             <option value="mark-no-show">Mark as No-Show</option>
             <option value="cancel">Cancel Booking</option>
+            <option disabled>──────────────</option>
+            <option value="history">History</option>
         </select>
     );
 
@@ -1124,6 +1152,43 @@ export default function ManageBookings() {
                     </div>
                 );
             })()}
+
+            {/* History Modal */}
+            {activeModal === 'history' && actionBooking && (
+                <div style={styles.modalOverlay}>
+                    <div style={styles.modal}>
+                        <h2 style={styles.modalTitle}>Booking History</h2>
+                        {bookingSummary(actionBooking)}
+                        {modalError && <div style={{ color: "#ef4444", marginBottom: "16px", fontSize: "0.875rem" }}>{modalError}</div>}
+                        {modalLoading && <p style={{ color: "#9ca3af", fontSize: "0.9rem" }}>Loading...</p>}
+                        {historyData && (
+                            <div style={{ marginBottom: "20px" }}>
+                                {!historyData.complete && (
+                                    <p style={{ color: "#9ca3af", fontSize: "0.85rem", marginBottom: "12px" }}>
+                                        {historyData.booked_at ? `Booked ${historyData.booked_at}. ` : ""}
+                                        Changes before {historyData.history_began} were not recorded.
+                                    </p>
+                                )}
+                                {historyData.events.length === 0 ? (
+                                    <p style={{ color: "#d1d5db", fontSize: "0.9rem" }}>No changes since then.</p>
+                                ) : historyData.events.map((e) => (
+                                    <div key={e.id} style={{ borderLeft: "3px solid #4b5563", padding: "2px 0 2px 12px", marginBottom: "14px" }}>
+                                        <div style={{ color: "#fff", fontWeight: 600, fontSize: "0.95rem" }}>{e.action}</div>
+                                        <div style={{ color: "#9ca3af", fontSize: "0.8rem" }}>{e.when}</div>
+                                        <div style={{ color: "#93c5fd", fontSize: "0.85rem" }}>{e.who}</div>
+                                        {e.details.map((d, i) => (
+                                            <div key={i} style={{ color: "#d1d5db", fontSize: "0.85rem" }}>{d}</div>
+                                        ))}
+                                    </div>
+                                ))}
+                            </div>
+                        )}
+                        <div style={{ display: "flex", justifyContent: "flex-end" }}>
+                            <button onClick={closeModal} style={{ ...styles.modalButton, backgroundColor: "#6b7280" }}>Close</button>
+                        </div>
+                    </div>
+                </div>
+            )}
 
             {/* Cancel Modal */}
             {activeModal === 'cancel' && actionBooking && (
