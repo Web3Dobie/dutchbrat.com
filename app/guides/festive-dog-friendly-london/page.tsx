@@ -239,6 +239,21 @@ const FESTIVE_EVENTS: FestiveEvent[] = [
         },
     },
     {
+        name: 'Christmas Carols at the Dusty Knuckle Highbury Van',
+        date: 'Wednesday 16 December 2026',
+        time: '18:00 – 19:00 · free',
+        location: 'The Dusty Knuckle Highbury Van, N5 1QL',
+        description:
+            'A sing-along at the bakery van, with the singing led by the London International Gospel Choir, plus mince pies and hot chocolate. It is free, and donations are welcome in support of the Dusty Knuckle Youth Programme. It all happens outdoors, so a calm dog on a lead can come and listen with you — it will be dark, with a crowd and a choir in full voice, so it is one for dogs who are settled around all three.',
+        schema: {
+            start: '2026-12-16T18:00:00+00:00',
+            end: '2026-12-16T19:00:00+00:00',
+            venue: 'The Dusty Knuckle Highbury Van',
+            address: 'London N5 1QL',
+            free: true,
+        },
+    },
+    {
         name: 'Santa Paws at Capel Manor Gardens',
         date: 'Saturday 19 December 2026',
         time: '10:00 – 16:00 · last entry 15:30',
