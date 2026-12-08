@@ -1,4 +1,7 @@
-// GET /api/dog-walking/admin/traffic?days=7|30|90 — figures for the admin Traffic page.
+// GET /api/dog-walking/admin/traffic?days=7|30|90[&day=YYYY-MM-DD] — figures for the admin Traffic page.
+//
+// With `day`, the breakdowns (pages, sources, countries, devices) cover that one
+// London day only; the chart and the totals always cover the whole range.
 //
 // Reads hunters_hounds.page_views (see sql/create_page_views.sql). Days are
 // London calendar days. Ernesto's own views (is_admin) are excluded throughout.
@@ -34,6 +37,11 @@ export async function GET(request: NextRequest) {
         FROM hunters_hounds.page_views
         WHERE NOT is_admin AND viewed_at >= ${since})`;
     const scope = `FROM pv WHERE true`;
+    // One day picked from the chart: narrows the breakdowns, not the chart or totals.
+    const dayParam = new URL(request.url).searchParams.get('day') || '';
+    const day = /^\d{4}-\d{2}-\d{2}$/.test(dayParam) ? dayParam : null;
+    const dayScope = day ? `${scope} AND day = $2::date` : scope;
+    const dayArgs: (number | string)[] = day ? [days, day] : [days];
     const VISITORS = `count(DISTINCT (day, vkey))::int`;
     const VIEWS = `count(DISTINCT (day, vkey, path))::int`;
     const pool = getPool();
@@ -57,7 +65,8 @@ export async function GET(request: NextRequest) {
             pool.query(
                 `WITH ${pv} SELECT ${VIEWS} AS views,
                         ${VISITORS} AS visitors,
-                        count(DISTINCT owner_id)::int AS clients
+                        count(DISTINCT owner_id)::int AS clients,
+                        (count(DISTINCT (day, vkey)) FILTER (WHERE path = '/guides/festive-dog-friendly-london'))::int AS festive
                  ${scope}`,
                 [days]
             ),
@@ -66,31 +75,32 @@ export async function GET(request: NextRequest) {
                         ${VIEWS} AS views,
                         ${VISITORS} AS visitors,
                         count(DISTINCT owner_id)::int AS clients
-                 ${scope} GROUP BY path ORDER BY visitors DESC, views DESC, path LIMIT 40`,
-                [days]
+                 ${dayScope} GROUP BY path ORDER BY visitors DESC, views DESC, path LIMIT 40`,
+                dayArgs
             ),
             pool.query(
                 `WITH ${pv} SELECT COALESCE(utm_source, referrer_host) AS source,
                         ${VISITORS} AS visitors
-                 ${scope} AND COALESCE(utm_source, referrer_host) IS NOT NULL
+                 ${dayScope} AND COALESCE(utm_source, referrer_host) IS NOT NULL
                  GROUP BY 1 ORDER BY visitors DESC, source LIMIT 12`,
-                [days]
+                dayArgs
             ),
             pool.query(
                 `WITH ${pv} SELECT COALESCE(country, '??') AS country, ${VISITORS} AS visitors
-                 ${scope} GROUP BY 1 ORDER BY visitors DESC, country LIMIT 8`,
-                [days]
+                 ${dayScope} GROUP BY 1 ORDER BY visitors DESC, country LIMIT 8`,
+                dayArgs
             ),
             pool.query(
                 `WITH ${pv} SELECT COALESCE(device, 'unknown') AS device, ${VISITORS} AS visitors
-                 ${scope} GROUP BY 1 ORDER BY visitors DESC`,
-                [days]
+                 ${dayScope} GROUP BY 1 ORDER BY visitors DESC`,
+                dayArgs
             ),
             pool.query(`SELECT min(viewed_at) AS since FROM hunters_hounds.page_views`),
         ]);
 
         return NextResponse.json({
             days,
+            day,
             trackingSince: tracking.rows[0]?.since ?? null,
             totals: totals.rows[0],
             daily: daily.rows,

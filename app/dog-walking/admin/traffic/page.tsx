@@ -9,8 +9,9 @@ interface PageRow { path: string; views: number; visitors: number; clients: numb
 interface Named { visitors: number }
 interface Traffic {
     days: number;
+    day: string | null;
     trackingSince: string | null;
-    totals: { views: number; visitors: number; clients: number };
+    totals: { views: number; visitors: number; clients: number; festive: number };
     daily: Day[];
     pages: PageRow[];
     sources: (Named & { source: string })[];
@@ -46,11 +47,13 @@ export default function TrafficPage() {
     const [data, setData] = useState<Traffic | null>(null);
     const [error, setError] = useState<string | null>(null);
     const [hover, setHover] = useState<number | null>(null);
+    // A day picked by clicking its bar: the breakdowns below then cover that day only.
+    const [picked, setPicked] = useState<string | null>(null);
 
     useEffect(() => {
         let cancelled = false;
         setError(null);
-        fetch(`/api/dog-walking/admin/traffic?days=${days}`)
+        fetch(`/api/dog-walking/admin/traffic?days=${days}${picked ? `&day=${picked}` : ""}`)
             .then(async (r) => {
                 const j = await r.json();
                 if (!r.ok) throw new Error(j.error || "Failed to load traffic");
@@ -58,7 +61,7 @@ export default function TrafficPage() {
             })
             .catch((e) => !cancelled && setError(e.message));
         return () => { cancelled = true; };
-    }, [days]);
+    }, [days, picked]);
 
     const s = {
         container: { maxWidth: "1200px", margin: "0 auto", padding: "24px" } as React.CSSProperties,
@@ -87,9 +90,18 @@ export default function TrafficPage() {
 
     const maxDay = Math.max(1, ...data.daily.map((d) => d.visitors));
     const maxPage = Math.max(1, ...data.pages.map((p) => p.visitors));
-    const shown = hover !== null ? data.daily[hover] : null;
+    const pickedIndex = picked ? data.daily.findIndex((d) => d.day === picked) : -1;
+    const active = hover !== null ? hover : pickedIndex >= 0 ? pickedIndex : null;
+    const shown = active !== null ? data.daily[active] : null;
+    // Use the day the loaded figures are actually for, so a heading never runs ahead of its table.
+    const scopeLabel = data.day ? `on ${fmtDay(data.day, true)}` : `in the last ${data.days} days`;
+    const showAll = data.day && (
+        <button onClick={() => setPicked(null)}
+            style={{ background: "none", border: "none", color: BLUE, cursor: "pointer", padding: 0, fontSize: "0.85rem", textDecoration: "underline" }}>
+            Show all {data.days} days
+        </button>
+    );
     const labelEvery = Math.ceil(data.daily.length / 8);
-    const festive = data.pages.find((p) => p.path === "/guides/festive-dog-friendly-london");
 
     const simpleList = (title: string, rows: { name: string; visitors: number }[], empty: string) => (
         <div style={{ ...s.card, marginBottom: 0 }}>
@@ -120,7 +132,7 @@ export default function TrafficPage() {
 
             <div style={{ display: "flex", gap: "8px", marginBottom: "20px", flexWrap: "wrap" }}>
                 {RANGES.map((r) => (
-                    <button key={r} style={s.rangeBtn(r === days)} onClick={() => { setHover(null); setDays(r); }}>
+                    <button key={r} style={s.rangeBtn(r === days)} onClick={() => { setHover(null); setPicked(null); setDays(r); }}>
                         Last {r} days
                     </button>
                 ))}
@@ -140,7 +152,7 @@ export default function TrafficPage() {
                     <div style={s.tileLabel}>Logged-in clients who visited</div>
                 </div>
                 <div style={s.tile}>
-                    <div style={s.tileNumber}>{festive ? festive.visitors : 0}</div>
+                    <div style={s.tileNumber}>{data.totals.festive}</div>
                     <div style={s.tileLabel}>Visitors to the festive guide</div>
                 </div>
             </div>
@@ -151,20 +163,21 @@ export default function TrafficPage() {
                     <div style={{ ...s.muted, minHeight: "1.3em" }}>
                         {shown
                             ? `${fmtDay(shown.day, true)}: ${plural(shown.visitors, "visitor")}, ${plural(shown.views, "page")} viewed`
-                            : "Hover or tap a bar for the day's figures"}
+                            : "Click a bar to see what people looked at that day"}
                     </div>
                 </div>
                 <div style={{ display: "flex", alignItems: "flex-end", gap: "2px", height: "180px", borderBottom: "1px solid #4b5563" }}
                     onMouseLeave={() => setHover(null)}>
                     {data.daily.map((d, i) => (
                         <div key={d.day}
-                            onMouseEnter={() => setHover(i)} onClick={() => setHover(i)}
+                            onMouseEnter={() => setHover(i)}
+                            onClick={() => { setHover(null); setPicked(picked === d.day ? null : d.day); }}
                             title={`${fmtDay(d.day, true)}: ${plural(d.visitors, "visitor")}`}
-                            style={{ flex: 1, height: "100%", display: "flex", alignItems: "flex-end", justifyContent: "center", cursor: "default" }}>
+                            style={{ flex: 1, height: "100%", display: "flex", alignItems: "flex-end", justifyContent: "center", cursor: "pointer" }}>
                             <div style={{
                                 width: "100%", maxWidth: "36px",
                                 height: d.visitors === 0 ? "0" : `${Math.max(2, (d.visitors / maxDay) * 100)}%`,
-                                backgroundColor: BLUE, opacity: hover === null || hover === i ? 1 : 0.45,
+                                backgroundColor: BLUE, opacity: active === null || active === i ? 1 : 0.45,
                                 borderRadius: "4px 4px 0 0",
                             }} />
                         </div>
@@ -181,9 +194,12 @@ export default function TrafficPage() {
             </div>
 
             <div style={s.card}>
-                <div style={s.cardTitle}>What people look at</div>
+                <div style={{ display: "flex", justifyContent: "space-between", alignItems: "baseline", flexWrap: "wrap", gap: "8px" }}>
+                    <div style={s.cardTitle}>What people looked at {scopeLabel}</div>
+                    {showAll}
+                </div>
                 {data.pages.length === 0 ? (
-                    <div style={s.muted}>Nothing recorded in this period yet.</div>
+                    <div style={s.muted}>{data.day ? "Nobody visited that day." : "Nothing recorded in this period yet."}</div>
                 ) : (
                     <div style={{ overflowX: "auto" }}>
                         <table style={{ width: "100%", borderCollapse: "collapse" }}>
@@ -217,6 +233,11 @@ export default function TrafficPage() {
                 )}
             </div>
 
+            {data.day && (
+                <div style={{ ...s.muted, marginBottom: "12px" }}>
+                    The three lists below are also for {fmtDay(data.day, true)} only. {showAll}
+                </div>
+            )}
             <div style={s.twoCol}>
                 {simpleList("Where visitors came from", data.sources.map((x) => ({ name: x.source, visitors: x.visitors })),
                     "No outside links recorded yet. Typed addresses, bookmarks and most email apps send no source.")}
