@@ -254,6 +254,21 @@ const FESTIVE_EVENTS: FestiveEvent[] = [
         },
     },
     {
+        name: 'Bark the Herald: Pets & Carols',
+        date: 'Wednesday 16 December 2026',
+        time: '19:00',
+        location: "St Mary's Church, Stoke Newington Church Street, N16 9ES",
+        description:
+            'A carol service you are invited to bring your pets to: everyone sings together, with poems telling the Christmas story according to the animals. It is at St Mary\'s, right beside Clissold Park, so it pairs well with an evening walk beforehand. This one is indoors, with a congregation, an organ and other animals close by, so it suits dogs who are calm in company. It starts just as the carols at the Dusty Knuckle van finish, so it is one or the other that evening.',
+        linkLabel: "St Mary's Stoke Newington",
+        href: 'https://www.stmaryn16.org/',
+        schema: {
+            start: '2026-12-16T19:00:00+00:00',
+            venue: "St Mary's Church, Stoke Newington",
+            address: 'Stoke Newington Church Street, London N16 9ES',
+        },
+    },
+    {
         name: 'Santa Paws at Capel Manor Gardens',
         date: 'Saturday 19 December 2026',
         time: '10:00 – 16:00 · last entry 15:30',
