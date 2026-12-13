@@ -126,6 +126,32 @@ const LOCAL_SPOTS: LocalSpot[] = [
     },
 ]
 
+// Rebuilt hourly so an event drops off the list once its day has passed.
+export const revalidate = 3600;
+
+const MONTHS = ['january', 'february', 'march', 'april', 'may', 'june', 'july', 'august', 'september', 'october', 'november', 'december'];
+
+/** The end of the last day named in an event's date text, or null if it names none. */
+function lastDayOf(dateText: string): number | null {
+    const found = Array.from(dateText.matchAll(/(\d{1,2})\s+([A-Za-z]+)\s+(\d{4})/g));
+    if (found.length > 0) {
+        const [, d, month, y] = found[found.length - 1];
+        const m = MONTHS.indexOf(month.toLowerCase());
+        if (m >= 0) return Date.UTC(Number(y), m, Number(d), 23, 59, 59);
+    }
+    if (/throughout december/i.test(dateText)) return Date.UTC(2026, 11, 31, 23, 59, 59);
+    return null;
+}
+
+/** Events that have not finished yet. One with no readable date is always shown. */
+function upcomingEvents(): FestiveEvent[] {
+    const now = Date.now();
+    return FESTIVE_EVENTS.filter((e) => {
+        const last = lastDayOf(e.date);
+        return last === null || last >= now;
+    });
+}
+
 const FESTIVE_EVENTS: FestiveEvent[] = [
     {
         name: 'Rescue Dogs of London & Friends Christmas Jumper Parade',
@@ -569,7 +595,7 @@ From our own square to the other side of town. Most raise money for rescue, and
                     </p>
 
                     <div className="space-y-5">
-                        {FESTIVE_EVENTS.map((event) => (
+                        {upcomingEvents().map((event) => (
                             <div
                                 key={event.name}
                                 className="rounded-2xl border border-emerald-800/40 bg-gradient-to-br from-gray-800/60 to-emerald-950/30 p-6 transition-colors duration-300 hover:border-red-500/40"

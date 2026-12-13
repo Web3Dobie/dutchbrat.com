@@ -1,6 +1,11 @@
 // lib/calendarEvents.ts - Shared utilities for Google Calendar event generation
 
 import { format } from "date-fns";
+import { TZDate } from "@date-fns/tz";
+
+// The server runs in UTC. Times written into a description as text must be
+// London times, or they read an hour early all summer.
+const london = (d: Date) => new TZDate(new Date(d), "Europe/London");
 
 /**
  * Data required to generate a standardized Google Calendar event
@@ -116,7 +121,7 @@ export function generateCalendarEventDescription(data: CalendarEventData): strin
 
     // Rescheduled badge
     if (isRescheduled && oldStartTime) {
-        lines.push(`** RESCHEDULED FROM ${format(oldStartTime, "MMM d, yyyy 'at' h:mm a")} **`);
+        lines.push(`** RESCHEDULED FROM ${format(london(oldStartTime), "MMM d, yyyy 'at' h:mm a")} **`);
     }
 
     lines.push(''); // Blank line
@@ -157,8 +162,8 @@ export function generateCalendarEventDescription(data: CalendarEventData): strin
     // Time details (if provided)
     if (start_time && end_time) {
         lines.push(''); // Blank line
-        lines.push(`Start: ${format(start_time, "EEEE, MMMM d 'at' HH:mm")}`);
-        lines.push(`End: ${format(end_time, "EEEE, MMMM d 'at' HH:mm")}`);
+        lines.push(`Start: ${format(london(start_time), "EEEE, MMMM d 'at' HH:mm")}`);
+        lines.push(`End: ${format(london(end_time), "EEEE, MMMM d 'at' HH:mm")}`);
     }
 
     // Notes

@@ -39,7 +39,13 @@ export async function GET(request: NextRequest) {
     const scope = `FROM pv WHERE true`;
     // One day picked from the chart: narrows the breakdowns, not the chart or totals.
     const dayParam = new URL(request.url).searchParams.get('day') || '';
-    const day = /^\d{4}-\d{2}-\d{2}$/.test(dayParam) ? dayParam : null;
+    // A real calendar date only: 2026-02-31 matched the pattern and then failed
+    // inside the query.
+    const isRealDate = (d: string) => {
+        const t = Date.parse(`${d}T00:00:00Z`);
+        return !isNaN(t) && new Date(t).toISOString().slice(0, 10) === d;
+    };
+    const day = /^\d{4}-\d{2}-\d{2}$/.test(dayParam) && isRealDate(dayParam) ? dayParam : null;
     const dayScope = day ? `${scope} AND day = $2::date` : scope;
     const dayArgs: (number | string)[] = day ? [days, day] : [days];
     const VISITORS = `count(DISTINCT (day, vkey))::int`;

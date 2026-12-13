@@ -4,7 +4,7 @@ import { format } from "date-fns";
 import { TZDate } from "@date-fns/tz";
 import { sendTelegramNotification } from "@/lib/telegram";
 import { sendBookingEmail } from "@/lib/emailService";
-import { getSoloWalkPrice } from "@/lib/pricing";
+import { repriceForDogChange } from "@/lib/pricing";
 import { getServiceDisplayName } from "@/lib/serviceTypes";
 import { getPool } from '@/lib/database';
 
@@ -121,27 +121,24 @@ export async function PUT(
         }
 
         // Recalculate price for Solo Walk
-        let newPrice = booking.price_pounds;
+        let newPrice: any = booking.price_pounds;
         const dogCount = data.dog_id_2 ? 2 : 1;
-        const isSoloWalk = booking.service_type === 'solo' ||
-                           booking.service_type.toLowerCase().includes('solo');
-
-        if (isSoloWalk) {
-            const duration = booking.duration_minutes || 60;
-            // Re-priced on the booking's OWN date, so changing the dogs on a
-            // January walk in December applies January's prices. There is no
-            // hardcoded fallback here on purpose: a duplicate price table would
-            // go stale at the next rate change and write the wrong figure
-            // silently. An unknown duration leaves the existing price alone.
-            const calculatedPrice = getSoloWalkPrice(duration, dogCount, booking.start_time);
-            if (calculatedPrice > 0) {
-                newPrice = calculatedPrice;
-            } else {
-                console.warn(
-                    `[Admin Dogs] No price for duration=${duration} on booking ${bookingId}; leaving price_pounds unchanged`
-                );
-            }
-        }
+        // A walk at list price moves to the list price for the new number of
+        // dogs. A price set on purpose (free loyalty walk, discount) is kept,
+        // and Ernesto is told so he can decide. See repriceForDogChange.
+        const repriced = repriceForDogChange({
+            service: booking.service_type,
+            duration: booking.duration_minutes,
+            oldDogCount: booking.current_dog_id_2 ? 2 : 1,
+            newDogCount: dogCount,
+            when: booking.start_time,
+            currentPrice: booking.price_pounds === null ? null : parseFloat(booking.price_pounds),
+        });
+        newPrice = repriced.price;
+        const priceNote = repriced.keptHandSet
+            ? `\n⚠️ Price was set by hand and has been KEPT at £${Number(repriced.price).toFixed(2)}. List price for ${dogCount} dog${dogCount > 1 ? 's' : ''} is £${Number(repriced.listPrice).toFixed(2)}. Change it in the admin console if needed.`
+            : '';
+        const isSittingBooking = (booking.service_type || '').toLowerCase().includes('sitting');
 
         await client.query(
             `UPDATE hunters_hounds.bookings SET dog_id_1 = $2, dog_id_2 = $3, price_pounds = $4 WHERE id = $1;`,
@@ -162,7 +159,9 @@ export async function PUT(
                     eventId: booking.google_event_id,
                     requestBody: {
                         summary: `${serviceDisplayName} - ${dogNames} (${booking.owner_name})`,
-                        description: `Customer: ${booking.owner_name}\nPhone: ${booking.phone}\nAddress: ${booking.address}\nDogs: ${dogNames}\nService: ${serviceDisplayName}\n${newPrice ? `Price: £${parseFloat(newPrice).toFixed(2)}` : ''}\n\n** DOGS MODIFIED (ADMIN) **`.trim(),
+                        // Never replace a sitting's description: it carries the markers
+                        // the availability check reads.
+                        description: isSittingBooking ? undefined : `Customer: ${booking.owner_name}\nPhone: ${booking.phone}\nAddress: ${booking.address}\nDogs: ${dogNames}\nService: ${serviceDisplayName}\n${newPrice ? `Price: £${parseFloat(newPrice).toFixed(2)}` : ''}\n\n** DOGS MODIFIED (ADMIN) **`.trim(),
                     },
                 });
             } catch (calendarError) {
@@ -199,7 +198,7 @@ export async function PUT(
 
         // Telegram notification
         try {
-            await sendTelegramNotification(`🐕 **BOOKING MODIFIED - Dogs Changed (Admin)**\n\n**Customer:** ${booking.owner_name}\n**Phone:** ${booking.phone}\n**Service:** ${serviceDisplayName}\n**Date:** ${formattedDate} at ${formattedTime}\n**Dogs:** ${dogNames}\n${newPrice ? `**Price:** £${parseFloat(newPrice).toFixed(2)}` : ''}`);
+            await sendTelegramNotification(`🐕 **BOOKING MODIFIED - Dogs Changed (Admin)**\n\n**Customer:** ${booking.owner_name}\n**Phone:** ${booking.phone}\n**Service:** ${serviceDisplayName}\n**Date:** ${formattedDate} at ${formattedTime}\n**Dogs:** ${dogNames}\n${newPrice ? `**Price:** £${parseFloat(newPrice).toFixed(2)}` : ''}${priceNote}`);
         } catch (telegramError) {
             console.error("Failed to send Telegram notification:", telegramError);
         }

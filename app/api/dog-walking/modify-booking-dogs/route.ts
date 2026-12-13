@@ -3,7 +3,7 @@ import { format } from "date-fns";
 import { TZDate } from "@date-fns/tz";
 import { sendTelegramNotification } from "@/lib/telegram";
 import { sendBookingEmail } from "@/lib/emailService";
-import { getSoloWalkPrice } from "@/lib/pricing";
+import { repriceForDogChange } from "@/lib/pricing";
 import { getServiceDisplayName } from "@/lib/serviceTypes";
 import { getPool } from '@/lib/database';
 import { getCalendar, getCalendarId } from '@/lib/googleCalendar';
@@ -133,36 +133,24 @@ export async function POST(request: NextRequest) {
         validateResult.rows.forEach(row => dogMap.set(row.id, row.dog_name));
 
         // Calculate new price for Solo Walk service
-        let newPrice = booking.price_pounds;
+        let newPrice: any = booking.price_pounds;
         const dogCount = data.dog_id_2 ? 2 : 1;
-        const isSoloWalk = booking.service_type === 'solo' ||
-                          booking.service_type.toLowerCase().includes('solo');
-
-        console.log(`[Modify Dogs] Calculating price: service_type=${booking.service_type}, isSoloWalk=${isSoloWalk}, duration=${booking.duration_minutes}, dogCount=${dogCount}`);
-
-        if (isSoloWalk) {
-            // Use duration_minutes, default to 60 if null/undefined
-            const duration = booking.duration_minutes || 60;
-            // Priced on the booking's OWN date: a client adding a second dog in
-            // December to a January walk gets January's price.
-            const calculatedPrice = getSoloWalkPrice(duration, dogCount, booking.start_time);
-
-            console.log(`[Modify Dogs] Solo Walk price calculation: duration=${duration}, dogCount=${dogCount}, date=${booking.start_time}, calculatedPrice=${calculatedPrice}`);
-
-            // Only update if we got a valid price.
-            //
-            // The hardcoded fallback that used to live here is deliberately
-            // gone: it was a second copy of the price table and would have
-            // written 2026 prices for ever after the rate change, silently and
-            // only on the path a client uses to add a dog. An unrecognised
-            // duration now leaves the existing price alone and says so.
-            if (calculatedPrice > 0) {
-                newPrice = calculatedPrice;
-            } else {
-                console.warn(`[Modify Dogs] No price for duration=${duration} on booking ${booking.id}; leaving price_pounds at ${booking.price_pounds}`);
-            }
-        }
-
+        // A walk at list price moves to the list price for the new number of
+        // dogs. A price set on purpose (free loyalty walk, discount) is kept,
+        // and Ernesto is told so he can decide. See repriceForDogChange.
+        const repriced = repriceForDogChange({
+            service: booking.service_type,
+            duration: booking.duration_minutes,
+            oldDogCount: booking.current_dog_id_2 ? 2 : 1,
+            newDogCount: dogCount,
+            when: booking.start_time,
+            currentPrice: booking.price_pounds === null ? null : parseFloat(booking.price_pounds),
+        });
+        newPrice = repriced.price;
+        const priceNote = repriced.keptHandSet
+            ? `\n⚠️ Price was set by hand and has been KEPT at £${Number(repriced.price).toFixed(2)}. List price for ${dogCount} dog${dogCount > 1 ? 's' : ''} is £${Number(repriced.listPrice).toFixed(2)}. Change it in the admin console if needed.`
+            : '';
+        const isSittingBooking = (booking.service_type || '').toLowerCase().includes('sitting');
         console.log(`[Modify Dogs] Final price: ${newPrice} (was ${booking.price_pounds})`);
 
         // Check if anything actually changed
@@ -209,7 +197,10 @@ export async function POST(request: NextRequest) {
                     eventId: booking.google_event_id,
                     requestBody: {
                         summary: `${serviceDisplayName} - ${dogNames} (${booking.owner_name})`,
-                        description: `
+                        // A sitting's description carries the markers the availability
+                        // check reads ("Booking Type: Multi-Day"); replacing it made the
+                        // sitting block every walk. Leave it as it is.
+                        description: isSittingBooking ? undefined : `
 Customer: ${booking.owner_name}
 Phone: ${booking.phone}
 Address: ${booking.address}
@@ -284,7 +275,7 @@ ${newPrice ? `Price: £${parseFloat(newPrice).toFixed(2)}` : ''}
 **Time:** ${formattedTime}
 
 **Dogs:** ${dogNames}
-${newPrice ? `**Price:** £${parseFloat(newPrice).toFixed(2)}` : ''}
+${newPrice ? `**Price:** £${parseFloat(newPrice).toFixed(2)}` : ''}${priceNote}
 
 **Address:** ${booking.address}
             `.trim();

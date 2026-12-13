@@ -131,6 +131,24 @@ export async function POST(request: NextRequest) {
             return NextResponse.json({ error: "Owner not found" }, { status: 404 });
         }
 
+        // The dogs must belong to the owner the series is for (ids come from
+        // the request), and the length must be one on the rate card: any other
+        // length had no price and was stored as free.
+        const seriesDogIds = [dog_id_1, dog_id_2].filter((id) => id !== null && id !== undefined).map(Number);
+        const seriesDogs = await client.query(
+            `SELECT id FROM hunters_hounds.dogs WHERE id = ANY($1::int[]) AND owner_id = $2`,
+            [seriesDogIds, owner_id]
+        );
+        if (seriesDogs.rows.length !== new Set(seriesDogIds).size) {
+            await client.query('ROLLBACK');
+            return NextResponse.json({ error: "Selected dog(s) do not belong to this account" }, { status: 400 });
+        }
+        const seriesMinutes: Record<string, number[]> = { solo: [60, 120], quick: [30] };
+        if (seriesMinutes[normalizedServiceType] && !seriesMinutes[normalizedServiceType].includes(Number(duration_minutes))) {
+            await client.query('ROLLBACK');
+            return NextResponse.json({ error: "That walk length is not available. Please choose again." }, { status: 400 });
+        }
+
         // A client's series: are the chosen times still free? The answers they
         // picked from may be stale. Checked by the same calculation that
         // offered them (lib/walkAvailability.ts). The admin is not checked: Ernesto books
@@ -188,6 +206,11 @@ export async function POST(request: NextRequest) {
             if (addressResult.rows.length > 0 && addressResult.rows[0].is_active) {
                 eventAddress = addressResult.rows[0].address;
                 addressLabel = addressResult.rows[0].address_label;
+            } else {
+                // Not this owner's address (or switched off). It used to be
+                // ignored here but still saved on the series and its bookings.
+                await client.query('ROLLBACK');
+                return NextResponse.json({ error: "Selected address not found for this account" }, { status: 400 });
             }
         }
 

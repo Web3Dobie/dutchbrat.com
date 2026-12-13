@@ -33,7 +33,6 @@ export async function POST(request: NextRequest) {
 
     try {
         const body = await request.json();
-        console.log("Booking request body:", body);
         // The session decides the owner; any ownerId in the body is ignored.
         body.ownerId = auth.ownerId;
         const {
@@ -55,6 +54,30 @@ export async function POST(request: NextRequest) {
 
         // Normalize service type for consistent storage
         const normalizedServiceType = normalizeServiceType(service_type);
+
+        // The dogs must be this client's own. The ids came from the request
+        // and were stored as given.
+        const requestedDogIds = [dog_id_1, dog_id_2].filter((id) => id !== null && id !== undefined && id !== '').map(Number);
+        if (requestedDogIds.length === 0 || requestedDogIds.some((id) => !Number.isInteger(id))) {
+            return NextResponse.json({ error: "Please choose a dog for this booking" }, { status: 400 });
+        }
+        const ownedDogs = await pool.query(
+            `SELECT id FROM hunters_hounds.dogs WHERE id = ANY($1::int[]) AND owner_id = $2`,
+            [requestedDogIds, ownerId]
+        );
+        if (ownedDogs.rows.length !== new Set(requestedDogIds).size) {
+            return NextResponse.json({ error: "Selected dog(s) do not belong to your account" }, { status: 400 });
+        }
+
+        // A walk has one of the lengths on the rate card. Any other length had
+        // no price, and a booking with no price was stored as free (£0).
+        if (!end_time) {
+            const allowedMinutes: Record<string, number[]> = { solo: [60, 120], quick: [30], meetgreet: [30] };
+            const allowed = allowedMinutes[normalizedServiceType];
+            if (allowed && !allowed.includes(Number(duration_minutes))) {
+                return NextResponse.json({ error: "That walk length is not available. Please choose again." }, { status: 400 });
+            }
+        }
         console.log(`[Booking] Service type: "${service_type}" -> normalized: "${normalizedServiceType}"`);
 
         // Walk limit check during multi-day sitting

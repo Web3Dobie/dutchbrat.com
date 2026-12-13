@@ -202,6 +202,40 @@ export function repriceMovedWalk(o: {
     return sameWalk ? o.currentPrice : newCard;
 }
 
+/**
+ * The price a walk should carry after its dogs are changed.
+ *
+ * A walk at the list price for its old number of dogs takes the list price for
+ * the new number. Any other price was set on purpose (a free loyalty walk, a
+ * discount, a legacy rate) and is KEPT: `keptHandSet` then says the number of
+ * dogs changed under a hand-set price, so the caller can tell Ernesto, who
+ * decides. Unpriced (null) stays unpriced; services with no walk rate card are
+ * returned unchanged.
+ */
+export function repriceForDogChange(o: {
+    service: string;
+    duration: number | null;
+    oldDogCount: number;
+    newDogCount: number;
+    when: Date | string;
+    currentPrice: number | null;
+}): { price: number | null; keptHandSet: boolean; listPrice: number | null } {
+    const kind = (o.service || '').toLowerCase();
+    const duration = o.duration ?? (kind.includes('solo') ? 60 : null);
+    const card = (dogs: number): number | null => {
+        if (kind.includes('quick')) return getQuickWalkPrice(dogs, o.when);
+        if (kind.includes('solo') && (duration === 60 || duration === 120)) return getSoloWalkPrice(duration, dogs, o.when);
+        return null;
+    };
+    const listPrice = card(o.newDogCount);
+    if (listPrice === null || o.currentPrice === null) return { price: o.currentPrice, keptHandSet: false, listPrice };
+    const oldCard = card(o.oldDogCount);
+    if (oldCard !== null && Math.abs(o.currentPrice - oldCard) < 0.005) {
+        return { price: listPrice, keptHandSet: false, listPrice };
+    }
+    return { price: o.currentPrice, keptHandSet: o.oldDogCount !== o.newDogCount, listPrice };
+}
+
 /** Any walk duration, one lookup. Returns 0 for an unknown duration. */
 export function getWalkPrice(
     duration: number,

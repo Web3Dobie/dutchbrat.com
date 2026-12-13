@@ -82,7 +82,10 @@ export async function POST(request: NextRequest) {
         const body = await request.json().catch(() => null);
         const rawPath = clean(body?.path, 200);
         if (!rawPath || !rawPath.startsWith('/')) return done();
-        const path = rawPath.split(/[?#]/)[0].replace(/\/+$/, '') || '/';
+        // /review/<token> and the like: the token is a private link, so only the
+        // page is recorded, never who it was for.
+        const path = (rawPath.split(/[?#]/)[0].replace(/\/+$/, '') || '/')
+            .replace(/^\/(review|dog-walking\/cancel|newsletter\/unsubscribe)\/.+$/, '/$1/…');
         // The admin console is not "traffic".
         if (path.startsWith('/dog-walking/admin')) return done();
 

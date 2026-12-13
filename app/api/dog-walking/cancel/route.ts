@@ -86,6 +86,7 @@ export async function POST(request: NextRequest) {
 
     const client = await pool.connect();
 
+    let committed = false;
     try {
         await client.query("BEGIN");
 
@@ -159,14 +160,6 @@ export async function POST(request: NextRequest) {
         const dogs = booking.dog_name_2 ? `${booking.dog_name_1} & ${booking.dog_name_2}` : booking.dog_name_1;
         const displayDate = format(new TZDate(new Date(booking.start_time), "Europe/London"), "EEEE, dd MMMM 'at' HH:mm");
 
-        // --- 2. Delete Google Calendar Event ---
-        if (booking.google_event_id) {
-            await calendar.events.delete({
-                calendarId: getCalendarId(),
-                eventId: booking.google_event_id,
-            });
-        }
-
         // --- 3. Update Database Status ---
         // Tell the booking history who is cancelling. The email link proves
         // only that someone had the email, so it is recorded as the link.
@@ -189,6 +182,31 @@ export async function POST(request: NextRequest) {
             booking.id,
             feeResult.feeApplies ? feeResult.feePounds : null,
         ]);
+
+        // The cancellation is saved BEFORE anything is sent or removed. It used
+        // to be the other way round: the calendar event was deleted and the
+        // client emailed first, so a failure after that left a booking that
+        // was announced as cancelled but still confirmed, and a booking whose
+        // calendar event had already gone could not be cancelled at all.
+        await client.query("COMMIT");
+        committed = true;
+
+        // --- Delete Google Calendar Event ---
+        if (booking.google_event_id) {
+            try {
+                await calendar.events.delete({
+                    calendarId: getCalendarId(),
+                    eventId: booking.google_event_id,
+                });
+            } catch (calendarError: any) {
+                // Already gone is fine. Anything else leaves a stale event, which
+                // the availability check ignores for cancelled bookings.
+                const code = calendarError?.code ?? calendarError?.response?.status;
+                if (code !== 404 && code !== 410) {
+                    console.error(`Cancel: calendar event ${booking.google_event_id} for booking ${booking.id} was not deleted:`, calendarError?.message || calendarError);
+                }
+            }
+        }
 
         // --- 4. Send Cancellation Email to Customer ---
         const dogNames = booking.dog_name_2
@@ -277,9 +295,11 @@ export async function POST(request: NextRequest) {
                 ? `<b>\u26a0\ufe0f This was a SHARED WALK.</b> ${sharedPartner.dogs} (${sharedPartner.owner_name}, booking #${sharedPartner.id}) is still booked at this time for \u00a3${Number(sharedPartner.price_pounds ?? 0).toFixed(2)}. The slot is NOT free, and you may want to tell them or change their price.`
                 : '<i>Slot is now free for re-booking.</i>'}
         `;
-        await sendTelegramNotification(telegramMessage);
-
-        await client.query("COMMIT");
+        try {
+            await sendTelegramNotification(telegramMessage);
+        } catch (telegramError) {
+            console.error("Cancel: Telegram notification failed:", telegramError);
+        }
 
         return NextResponse.json(
             { success: true, message: "Booking successfully cancelled." },
@@ -287,7 +307,15 @@ export async function POST(request: NextRequest) {
         );
 
     } catch (error) {
-        await client.query("ROLLBACK");
+        if (committed) {
+            // The booking IS cancelled; only a notification step failed.
+            console.error("Cancellation saved, but a follow-up step failed:", error);
+            return NextResponse.json(
+                { success: true, message: "Booking successfully cancelled." },
+                { status: 200 }
+            );
+        }
+        await client.query("ROLLBACK").catch(() => undefined);
         console.error("Cancellation pipeline failed:", error);
 
         return NextResponse.json(
