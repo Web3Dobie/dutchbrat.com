@@ -11,6 +11,7 @@ import { getPool } from '@/lib/database';
 import { getCalendar, getCalendarId } from '@/lib/googleCalendar';
 import { getWalkLimitForDate } from '@/lib/walkLimit';
 import { setBookingActor, adminActor, clientActor } from '@/lib/bookingHistory';
+import { getSeriesFreeRanges, slotIsFree, lockBookingDays, TRAVEL_BUFFER_MINUTES } from '@/lib/walkAvailability';
 
 // --- Configuration ---
 const TIMEZONE = "Europe/London";
@@ -128,6 +129,48 @@ export async function POST(request: NextRequest) {
         if (ownerResult.rows.length === 0) {
             await client.query('ROLLBACK');
             return NextResponse.json({ error: "Owner not found" }, { status: 404 });
+        }
+
+        // A client's series: are the chosen times still free? The answers they
+        // picked from may be stale. Checked by the same rules the series
+        // availability check used. The admin is not checked: Ernesto books
+        // over existing walks on purpose.
+        if (actor.kind !== 'admin') {
+            const wellFormed = confirmed_dates.every(d =>
+                d && /^\d{4}-\d{2}-\d{2}$/.test(String(d.date)) && /^\d{1,2}:\d{2}$/.test(String(d.time)));
+            if (!wellFormed) {
+                await client.query('ROLLBACK');
+                return NextResponse.json({ error: "Invalid dates in request" }, { status: 400 });
+            }
+            await lockBookingDays(client, confirmed_dates.map(d => d.date));
+            const bufferResult = await client.query(
+                'SELECT extended_travel_time FROM hunters_hounds.owners WHERE id = $1',
+                [owner_id]
+            );
+            const travelBuffer = bufferResult.rows[0]?.extended_travel_time === true ? 30 : TRAVEL_BUFFER_MINUTES;
+            const taken: string[] = [];
+            for (const { date, time } of confirmed_dates) {
+                const [h, m] = time.split(':').map(Number);
+                const day = new TZDate(date, TIMEZONE);
+                const slotStart = new TZDate(date, TIMEZONE);
+                slotStart.setHours(h, m, 0, 0);
+                const slotEnd = new Date(slotStart.getTime() + duration_minutes * 60000);
+                const freeRanges = await getSeriesFreeRanges(day, duration_minutes, travelBuffer);
+                if (!slotIsFree(freeRanges, new Date(slotStart.getTime()), slotEnd)) {
+                    taken.push(`${format(day, "EEE d MMM")} at ${time}`);
+                }
+            }
+            if (taken.length > 0) {
+                await client.query('ROLLBACK');
+                console.log(`[Recurring] ${taken.length} date(s) no longer free for owner ${owner_id}`);
+                return NextResponse.json(
+                    {
+                        error: `Sorry, ${taken.length === 1 ? 'one of these times has' : 'some of these times have'} just been taken: ${taken.join(', ')}. Please check availability again.`,
+                        taken_dates: taken,
+                    },
+                    { status: 409 }
+                );
+            }
         }
 
         const owner = ownerResult.rows[0];

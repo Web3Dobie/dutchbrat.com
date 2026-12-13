@@ -15,6 +15,7 @@ import { getCalendar, getCalendarId } from '@/lib/googleCalendar';
 import { getWalkLimitForDate } from '@/lib/walkLimit';
 import { requireOwner } from '@/lib/customerAuth';
 import { setBookingActor, clientActor } from '@/lib/bookingHistory';
+import { getWalkFreeRanges, slotIsFree, lockBookingDays, londonDay } from '@/lib/walkAvailability';
 
 // --- Database Connection ---
 const pool = getPool();
@@ -251,6 +252,24 @@ export async function POST(request: NextRequest) {
         try {
             await client.query('BEGIN');
             await setBookingActor(client, clientActor(request));
+
+            // Is the slot still free? The calendar the client chose from may be
+            // minutes or hours old. Sittings are arranged by hand and skip this.
+            if (booking_type === 'single' && duration_minutes) {
+                const slotStart = new Date(start_time);
+                const slotEnd = new Date(slotStart.getTime() + duration_minutes * 60 * 1000);
+                const slotDay = londonDay(slotStart);
+                await lockBookingDays(client, [slotDay]);
+                const freeRanges = await getWalkFreeRanges(slotDay);
+                if (!slotIsFree(freeRanges, slotStart, slotEnd)) {
+                    await client.query('ROLLBACK');
+                    console.log(`[Booking] Slot no longer free: ${start_time} (${duration_minutes} min), owner ${ownerId}`);
+                    return NextResponse.json(
+                        { error: "Sorry, that time has just been taken. Please go back and pick another time." },
+                        { status: 409 }
+                    );
+                }
+            }
 
             // --- NEW: Validate secondary address if provided ---
             if (secondary_address_id) {
