@@ -166,17 +166,31 @@ export default function BookingManager({ bookingId, onBack, onBookingUpdated }: 
         setError(null);
 
         try {
-            const response = await customerFetch("/api/dog-walking/cancel", {
+            const send = (acknowledgeFee: boolean) => customerFetch("/api/dog-walking/cancel", {
                 method: "POST",
                 headers: {
                     "Content-Type": "application/json",
                 },
                 body: JSON.stringify({
                     bookingId: booking.id,
+                    ...(acknowledgeFee ? { acknowledge_fee: true } : {}),
                 }),
             });
 
-            const data = await response.json();
+            let response = await send(false);
+            let data = await response.json();
+
+            // A sitting cancelled at short notice carries a fee. The server
+            // answers with the terms and waits for the client to accept them;
+            // this screen used to show that answer as a dead-end error.
+            if (response.status === 409 && data.requires_fee_acknowledgement) {
+                const accepted = window.confirm(
+                    `${data.message || "A cancellation fee applies to this booking."}\n\nPress OK to cancel the booking and accept the fee, or Cancel to keep the booking.`
+                );
+                if (!accepted) return;
+                response = await send(true);
+                data = await response.json();
+            }
 
             if (!response.ok) {
                 throw new Error(data.error || "Failed to cancel booking");

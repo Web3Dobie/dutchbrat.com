@@ -30,10 +30,27 @@ const MAX_TRACKED_KEYS = 10_000;
  */
 export function clientIp(req: Request): string {
     const cf = req.headers.get('cf-connecting-ip');
-    if (cf) return cf.trim();
+    if (cf) return limiterKey(cf.trim());
     const xff = req.headers.get('x-forwarded-for');
-    if (xff) return xff.split(',')[0].trim();
+    if (xff) return limiterKey(xff.split(',')[0].trim());
     return 'unknown';
+}
+
+/**
+ * An IPv6 subscriber is handed a whole /64 (about 18 quintillion addresses),
+ * so counting per address lets one person step round any limit by changing
+ * address each request. Count the /64 instead. IPv4 is returned unchanged.
+ */
+function limiterKey(ip: string): string {
+    if (!ip.includes(':') || ip.includes('.')) return ip; // IPv4, or IPv4-mapped
+    const [head, tail = ''] = ip.toLowerCase().split('::');
+    const left = head ? head.split(':') : [];
+    const right = tail ? tail.split(':') : [];
+    const groups = ip.includes('::')
+        ? [...left, ...Array(Math.max(0, 8 - left.length - right.length)).fill('0'), ...right]
+        : left;
+    if (groups.length !== 8) return ip;
+    return groups.slice(0, 4).map((g) => g.replace(/^0+(?=.)/, '')).join(':') + '::/64';
 }
 
 export interface RateLimitResult {
