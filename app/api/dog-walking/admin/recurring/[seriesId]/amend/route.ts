@@ -4,7 +4,8 @@ import { TZDate } from "@date-fns/tz";
 import { isAuthenticated, unauthorizedResponse } from "@/lib/auth";
 import { sendTelegramNotification } from "@/lib/telegram";
 import { sendBookingEmail } from "@/lib/emailService";
-import { getSoloWalkPrice, getQuickWalkPrice } from "@/lib/pricing";
+import { repriceMovedWalk } from "@/lib/pricing";
+import { generateCalendarEventDescription } from "@/lib/calendarEvents";
 import { getServiceDisplayName } from "@/lib/serviceTypes";
 import { getPool } from "@/lib/database";
 import { getCalendar, getCalendarId } from "@/lib/googleCalendar";
@@ -41,6 +42,7 @@ interface PlannedMove {
     new_start: string;
     new_end: string;
     new_price: number | null;
+    new_duration: number;
     blocked: boolean;
     blocked_by: string | null;
     warnings: string[];
@@ -131,12 +133,13 @@ export async function POST(request: NextRequest, { params }: RouteParams) {
         // already cancelled is history and stays untouched.
         const futureResult = await client.query(
             `SELECT id, series_index, start_time, end_time, duration_minutes, service_type,
-                    dog_id_1, dog_id_2, google_event_id, price_pounds
+                    dog_id_1, dog_id_2, google_event_id, price_pounds, secondary_address_id
              FROM hunters_hounds.bookings
              WHERE series_id = $1
                AND status = 'confirmed'
                AND start_time > NOW()
-             ORDER BY start_time`,
+             ORDER BY start_time
+             FOR UPDATE`,
             [seriesIdNum]
         );
 
@@ -186,8 +189,6 @@ export async function POST(request: NextRequest, { params }: RouteParams) {
         if (newDays) effectiveDays.forEach((d, i) => dayMap.set(d, newDays[i]));
 
         const ownBookingIds = futureResult.rows.map((r) => Number(r.id));
-        const isSoloWalk = String(series.service_type || "").toLowerCase().includes("solo");
-        const dogCount = series.dog_id_2 ? 2 : 1;
         const ownBuffer = series.extended_travel_time
             ? TRAVEL_BUFFER.extended
             : TRAVEL_BUFFER.standard;
@@ -209,24 +210,23 @@ export async function POST(request: NextRequest, { params }: RouteParams) {
             });
             const newEndUtc = new Date(newStartUtc.getTime() + duration * 60000);
 
-            // Price on the NEW date: a move across 1 Jan reprices correctly.
-            // Series service_type is normalised ('solo' | 'quick'). Quick walks
-            // are priced by dog count too, so getServicePrice is not enough.
-            // Anything unrecognised keeps the price it already had rather than
-            // being given an invented one.
-            let newPrice: number | null = b.price_pounds == null ? null : Number(b.price_pounds);
-            if (isSoloWalk) {
-                const p = getSoloWalkPrice(duration, dogCount, newStartUtc);
-                if (p > 0) newPrice = p;
-            } else if (String(series.service_type).toLowerCase().includes("quick")) {
-                const p = getQuickWalkPrice(dogCount, newStartUtc);
-                if (p > 0) newPrice = p;
-            } else {
-                console.warn(
-                    `[Series Amend] no pricing rule for service_type='${series.service_type}' ` +
-                    `on booking ${b.id}; leaving price_pounds unchanged`
-                );
-            }
+            // The list price follows the walk's new date and length (a move
+            // across 1 Jan reprices). A price that was set by hand (a free
+            // loyalty walk, a discount, a legacy rate) is kept while the walk
+            // stays the same length; an unpriced walk stays unpriced. This used
+            // to overwrite every walk with the list price. Each walk is priced
+            // on its own dogs, which can differ from the series' after a
+            // one-off change.
+            const newPrice = repriceMovedWalk({
+                oldService: b.service_type,
+                newService: b.service_type,
+                oldDuration: b.duration_minutes,
+                newDuration: duration,
+                dogCount: b.dog_id_2 ? 2 : 1,
+                oldStart: existingStart,
+                newStart: newStartUtc,
+                currentPrice: b.price_pounds == null ? null : Number(b.price_pounds),
+            });
 
             // Blocking conflicts: true overlap with a booking outside this
             // series. Matches the single-booking admin reschedule rather than
@@ -250,6 +250,10 @@ export async function POST(request: NextRequest, { params }: RouteParams) {
             const amendingIsSitting = String(series.service_type || "")
                 .toLowerCase()
                 .includes("sitting");
+
+            // Moving this week's Friday walk to Tuesday, on a Wednesday, would
+            // put it in the past. Such a walk stays where it is.
+            const inPast = newStartUtc.getTime() <= Date.now();
 
             const blockers = conflictResult.rows.filter((row) => {
                 const st = String(row.service_type || "").toLowerCase();
@@ -314,8 +318,11 @@ export async function POST(request: NextRequest, { params }: RouteParams) {
                 new_start: newStartUtc.toISOString(),
                 new_end: newEndUtc.toISOString(),
                 new_price: newPrice,
-                blocked: blockers.length > 0,
-                blocked_by: blockers.length
+                new_duration: duration,
+                blocked: inPast || blockers.length > 0,
+                blocked_by: inPast
+                    ? "the new time has already passed"
+                    : blockers.length
                     ? blockers
                           .map((r) => `${r.owner_name} (#${r.id})`)
                           .join(", ")
@@ -348,7 +355,7 @@ export async function POST(request: NextRequest, { params }: RouteParams) {
             await client.query("ROLLBACK");
             return NextResponse.json(
                 {
-                    error: "Every upcoming booking in this series clashes with something else; nothing moved",
+                    error: "None of the upcoming bookings in this series can be moved (each one clashes with something else or would land in the past); nothing moved",
                     moves: planned,
                 },
                 { status: 409 }
@@ -365,7 +372,7 @@ export async function POST(request: NextRequest, { params }: RouteParams) {
                     move.booking_id,
                     move.new_start,
                     move.new_end,
-                    newDuration ?? series.duration_minutes,
+                    move.new_duration,
                     move.new_price,
                 ]
             );
@@ -396,10 +403,34 @@ export async function POST(request: NextRequest, { params }: RouteParams) {
             const row = futureResult.rows.find((r) => Number(r.id) === move.booking_id);
             if (!row?.google_event_id) continue;
             try {
+                // The event's text carries the time, length and price, so it is
+                // rewritten too. A walk at a second address keeps its old text:
+                // that address is not loaded here.
+                const description = row.secondary_address_id
+                    ? undefined
+                    : generateCalendarEventDescription({
+                          service_type: serviceDisplayName,
+                          dogNames,
+                          ownerName: series.owner_name,
+                          phone: series.phone,
+                          email: series.email,
+                          address: series.address,
+                          duration_minutes: move.new_duration,
+                          booking_type: "single",
+                          start_time: new Date(move.new_start),
+                          end_time: new Date(move.new_end),
+                          price: move.new_price ?? undefined,
+                          status: "confirmed",
+                          isRecurring: true,
+                          seriesId: seriesIdNum,
+                          seriesIndex: row.series_index ?? undefined,
+                          seriesTotal: series.total_booked ?? undefined,
+                      });
                 await calendar.events.patch({
                     calendarId: getCalendarId(),
                     eventId: row.google_event_id,
                     requestBody: {
+                        ...(description ? { description } : {}),
                         summary: `${serviceDisplayName} - ${dogNames} (${series.owner_name})`,
                         start: { dateTime: move.new_start, timeZone: TIMEZONE },
                         end: { dateTime: move.new_end, timeZone: TIMEZONE },

@@ -4,6 +4,7 @@ import React, { useState, useEffect } from "react";
 import { format, addMinutes, isPast } from "date-fns";
 import { getSoloWalkPrice, getQuickWalkPrice, getPooledWalkPrice } from "@/lib/pricing";
 import { formatDogAge } from "@/lib/dogAge";
+import { londonDateTime } from "@/lib/londonTime";
 
 // Updated service options with both solo walk durations
 const SERVICE_OPTIONS = [
@@ -122,7 +123,7 @@ export default function AdminCreateBooking() {
     // store. Falls back to today until a date has been entered.
     const priceDate = (): Date => {
         if (bookingDate) {
-            const d = new Date(`${bookingDate}T${bookingTime || "12:00"}`);
+            const d = londonDateTime(bookingDate, bookingTime || "12:00");
             if (!Number.isNaN(d.getTime())) return d;
         }
         return new Date();
@@ -262,7 +263,7 @@ export default function AdminCreateBooking() {
 
         try {
             // Construct start time
-            const startTime = new Date(`${bookingDate}T${bookingTime}`);
+            const startTime = londonDateTime(bookingDate, bookingTime);
 
             // Determine if this is single or multi-day
             const isMultiDay = bookingData.service_type === "Dog Sitting (Variable)" && endDate && endTime;
@@ -280,7 +281,7 @@ export default function AdminCreateBooking() {
 
             // Add duration or end time based on service type
             if (isMultiDay) {
-                const endDateTime = new Date(`${endDate}T${endTime}`);
+                const endDateTime = londonDateTime(endDate, endTime);
                 submitData.end_time = endDateTime.toISOString();
             } else {
                 submitData.duration_minutes = bookingData.duration_minutes;
@@ -368,7 +369,7 @@ export default function AdminCreateBooking() {
                 body: JSON.stringify({
                     first: { owner_id: customer.owner_id, dog_id: selectedDogs[0], price: first },
                     second: { owner_id: partnerClient.id, dog_id: partnerDogId, price: second },
-                    start_time: new Date(`${bookingDate}T${bookingTime}`).toISOString(),
+                    start_time: londonDateTime(bookingDate, bookingTime).toISOString(),
                     duration_minutes: sharedDuration,
                     second_duration_minutes: secondDuration,
                     align: sharedAlign,

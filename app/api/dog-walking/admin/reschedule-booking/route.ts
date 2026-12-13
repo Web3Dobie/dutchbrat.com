@@ -5,6 +5,7 @@ import { TZDate } from "@date-fns/tz";
 import { sendTelegramNotification } from "@/lib/telegram";
 import { sendBookingEmail } from "@/lib/emailService";
 import { getServiceDisplayName } from "@/lib/serviceTypes";
+import { walkDisplayName, sharedWithSql } from "@/lib/sharedWalk";
 import { generateCalendarEvent, type CalendarEventData } from "@/lib/calendarEvents";
 import { getPool } from '@/lib/database';
 import { getCalendar, getCalendarId } from '@/lib/googleCalendar';
@@ -239,8 +240,20 @@ export async function POST(request: NextRequest) {
         ]);
 
         // 2. Update Google Calendar event
-        const serviceDisplayName = getServiceDisplayName(booking.service_type);
+        // A shared walk keeps its name and its "with <the other dog>" in the
+        // diary and the email after a move; it used to turn into a plain
+        // "Solo Walk".
+        const serviceDisplayName = walkDisplayName(booking.service_type, booking.shared_walk_id);
         const dogNames = booking.dog_names?.join(" & ") || "dogs";
+        let sharedWith: string | null = null;
+        if (booking.shared_walk_id) {
+            const partner = await client.query(
+                `SELECT ${sharedWithSql('b')} AS shared_with FROM hunters_hounds.bookings b WHERE b.id = $1`,
+                [data.booking_id]
+            );
+            sharedWith = partner.rows[0]?.shared_with ?? null;
+        }
+        const calendarDogNames = sharedWith ? `${dogNames} (with ${sharedWith})` : dogNames;
         let calendarUpdated = false;
 
         if (booking.google_event_id) {
@@ -248,7 +261,7 @@ export async function POST(request: NextRequest) {
                 const isMultiDay = booking.booking_type === 'multi_day';
                 const calendarEventData: CalendarEventData = {
                     service_type: serviceDisplayName,
-                    dogNames,
+                    dogNames: calendarDogNames,
                     ownerName: booking.owner_name,
                     phone: booking.phone,
                     email: booking.email,
@@ -258,7 +271,8 @@ export async function POST(request: NextRequest) {
                     booking_type: isMultiDay ? 'multi_day' : 'single',
                     start_time: newStartTime,
                     end_time: newEndTime,
-                    price: booking.price_pounds ? parseFloat(booking.price_pounds) : undefined,
+                    // The price after the move, not before it.
+                    price: newPrice != null ? Number(newPrice) : undefined,
                     status: 'confirmed',
                     isRescheduled: true,
                     oldStartTime: new Date(booking.old_start_time),

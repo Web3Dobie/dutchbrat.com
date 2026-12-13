@@ -74,7 +74,8 @@ export async function GET(request: NextRequest) {
             end_time: row.end_time,
             duration_minutes: row.duration_minutes,
             status: row.status,
-            price_pounds: row.price_pounds ? parseFloat(row.price_pounds) : null,
+            // 0 is a free walk and null is "not priced yet": keep them apart.
+            price_pounds: row.price_pounds != null ? parseFloat(row.price_pounds) : null,
             cancellation_fee_pounds: row.cancellation_fee_pounds ? parseFloat(row.cancellation_fee_pounds) : null,
             walk_summary: row.walk_summary,
             booking_type: row.booking_type,
@@ -87,6 +88,10 @@ export async function GET(request: NextRequest) {
             recurrence_pattern: row.recurrence_pattern,
             series_status: row.series_status,
             is_recurring: !!row.series_id,
+            // Shared walks: the query fetched these but they were never passed
+            // on, so the dashboard showed a shared walk as a solo one.
+            shared_walk_id: row.shared_walk_id ?? null,
+            shared_with: row.shared_with ?? null,
         }));
 
         return NextResponse.json({

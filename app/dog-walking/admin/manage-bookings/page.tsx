@@ -3,6 +3,7 @@
 import React, { useState, useEffect, useMemo, useRef } from "react";
 import Link from "next/link";
 import { getServiceDisplayName } from "@/lib/serviceTypes";
+import { londonDateTime, londonDateInput, londonTimeInput } from "@/lib/londonTime";
 
 // Types
 interface EditableBooking {
@@ -197,15 +198,16 @@ export default function ManageBookings() {
 
         if (modal === 'reschedule') {
             const startDate = new Date(booking.start_time);
-            setRescheduleDate(startDate.toISOString().split('T')[0]);
-            setRescheduleTime(startDate.toTimeString().slice(0, 5));
+            // London's date and time, wherever this browser is (see lib/londonTime).
+            setRescheduleDate(londonDateInput(startDate));
+            setRescheduleTime(londonTimeInput(startDate));
             const isSitting = booking.booking_type === 'single_day_sitting'
                 || booking.booking_type === 'multi_day'
                 || (booking.service_type || '').toLowerCase().includes('sitting');
             if (isSitting && booking.end_time) {
                 const endDate = new Date(booking.end_time);
-                setRescheduleEndDate(endDate.toISOString().split('T')[0]);
-                setRescheduleEndTime(endDate.toTimeString().slice(0, 5));
+                setRescheduleEndDate(londonDateInput(endDate));
+                setRescheduleEndTime(londonTimeInput(endDate));
             } else {
                 setRescheduleEndDate('');
                 setRescheduleEndTime('');
@@ -304,9 +306,9 @@ export default function ManageBookings() {
         try {
             setModalLoading(true);
             setModalError(null);
-            const newStartDate = new Date(`${rescheduleDate}T${rescheduleTime}:00`);
+            const newStartDate = londonDateTime(rescheduleDate, rescheduleTime);
             const newEndDate = isSitting
-                ? new Date(`${rescheduleEndDate}T${rescheduleEndTime}:00`)
+                ? londonDateTime(rescheduleEndDate, rescheduleEndTime)
                 : new Date(newStartDate.getTime() + rescheduleDuration * 60 * 1000);
             if (newEndDate <= newStartDate) {
                 setModalError("End time must be after start time");
@@ -677,15 +679,18 @@ export default function ManageBookings() {
     const formatDate = (dateString: string) => {
         try {
             const date = new Date(dateString);
-            const today = new Date();
-            const tomorrow = new Date(today);
-            tomorrow.setDate(today.getDate() + 1);
-            if (date.toDateString() === today.toDateString()) {
-                return `Today ${date.toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' })}`;
-            } else if (date.toDateString() === tomorrow.toDateString()) {
-                return `Tomorrow ${date.toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' })}`;
+            // Days and times as London has them, wherever this browser is.
+            const LONDON = 'Europe/London';
+            const day = londonDateInput(date);
+            const today = londonDateInput(new Date());
+            const tomorrow = londonDateInput(new Date(Date.now() + 24 * 3600 * 1000));
+            const time = date.toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit', timeZone: LONDON });
+            if (day === today) {
+                return `Today ${time}`;
+            } else if (day === tomorrow) {
+                return `Tomorrow ${time}`;
             } else {
-                return date.toLocaleDateString('en-GB', { weekday: 'short', month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' });
+                return date.toLocaleDateString('en-GB', { weekday: 'short', month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit', timeZone: LONDON });
             }
         } catch {
             return dateString;

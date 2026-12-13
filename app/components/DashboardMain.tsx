@@ -231,7 +231,6 @@ export default function DashboardMain({ customer, onLogout, onBookingSelect, onA
                 throw new Error(data.error || "Failed to fetch bookings");
             }
 
-            console.log("Fetched bookings:", data.bookings);
             setBookings(data.bookings || []);
         } catch (err: any) {
             console.error("Failed to fetch bookings:", err);
