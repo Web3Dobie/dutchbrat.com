@@ -778,6 +778,11 @@ export default function BookingForm({
                     </p>
                 </div>
 
+                <p style={{ fontSize: "13px", color: "#9ca3af", marginBottom: "12px" }}>
+                    How your details are used and kept:{" "}
+                    <a href="/privacy" target="_blank" rel="noopener" style={{ textDecoration: "underline", color: "inherit" }}>privacy notice</a>.
+                </p>
+
                 {error && <p style={styles.error}>{error}</p>}
                 <button style={styles.button} type="submit" disabled={isLoading}>
                     {isLoading ? "Creating Account..." : "Create Account & Continue"}

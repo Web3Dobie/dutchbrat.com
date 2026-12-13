@@ -52,7 +52,7 @@ export default function PrivacyPage() {
                 <Section title="Why I keep it">
                     <ul className="list-disc pl-6 space-y-2">
                         <li><strong>To provide the service you booked:</strong> collecting your dog from the right address, looking after them safely, reaching you or your vet if something happens, sending confirmations, reminders and invoices.</li>
-                        <li><strong>Because the law requires it:</strong> business and tax records.</li>
+                        <li><strong>Because the law requires it:</strong> business records.</li>
                         <li><strong>With your consent:</strong> the newsletter, and sharing photos or videos of your dog publicly. You can change your mind at any time, in your account or by writing to me.</li>
                         <li><strong>To run and protect the website:</strong> counting visits, and keeping security records that help stop misuse.</li>
                     </ul>
@@ -79,7 +79,7 @@ export default function PrivacyPage() {
                         <li>Your account, your dog&apos;s details, bookings, invoices, photos and videos: for six years after your last booking, then deleted.</li>
                         <li>Detailed records of visits to the website: 30 days. After that only daily totals remain, which say nothing about any one person.</li>
                     </ul>
-                    <p>You can ask me to delete something sooner. I will, unless I have to keep it, for example an invoice for tax.</p>
+                    <p>You can ask me to delete something sooner. I will, unless I have to keep it as a business record, for example an invoice.</p>
                 </Section>
 
                 <Section title="Cookies and visit counting">

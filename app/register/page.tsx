@@ -340,6 +340,11 @@ export default function RegisterPage() {
                         </div>
                     )}
 
+                    <p className="text-sm text-gray-400">
+                        How your details are used and kept:{' '}
+                        <a href="/privacy" target="_blank" rel="noopener" className="underline">privacy notice</a>.
+                    </p>
+
                     {/* Submit Button */}
                     <button
                         type="submit"

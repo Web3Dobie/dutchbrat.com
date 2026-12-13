@@ -268,6 +268,12 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
           {domainType === 'hunters-hounds' && <PageViewTracker />}
           <Navbar />
           <main className="px-6 py-10 min-h-screen">{children}</main>
+          {domainType === 'hunters-hounds' && (
+            <footer className="px-6 py-6 text-center text-sm text-gray-400 border-t border-gray-800">
+              Hunter&apos;s Hounds &middot;{' '}
+              <a href="/privacy" className="underline hover:text-gray-200">Privacy notice</a>
+            </footer>
+          )}
         </DomainProvider>
       </body>
     </html>
