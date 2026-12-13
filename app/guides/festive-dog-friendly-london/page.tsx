@@ -341,9 +341,11 @@ const FESTIVE_EVENTS: FestiveEvent[] = [
 
 const PAGE_URL = 'https://hunters-hounds.london/guides/festive-dog-friendly-london'
 
-const EVENTS_JSON_LD = {
+// Built when the page is drawn, so an event that has finished drops out of
+// what search engines are told as well as out of the page.
+const eventsJsonLd = () => ({
     '@context': 'https://schema.org',
-    '@graph': FESTIVE_EVENTS.filter((e) => e.schema).map((e) => ({
+    '@graph': upcomingEvents().filter((e) => e.schema).map((e) => ({
         '@type': 'Event',
         name: e.name,
         description: e.description,
@@ -375,7 +377,7 @@ const EVENTS_JSON_LD = {
         // The organiser's own page where there is one, otherwise this guide.
         url: e.href ?? PAGE_URL,
     })),
-}
+})
 
 /**
  * Falling snow across the whole page.
@@ -497,7 +499,7 @@ export default function FestiveDogFriendlyLondonPage() {
         <div className="relative min-h-screen bg-gradient-to-br from-gray-900 via-emerald-950 to-gray-900 text-white">
             <script
                 type="application/ld+json"
-                dangerouslySetInnerHTML={{ __html: JSON.stringify(EVENTS_JSON_LD) }}
+                dangerouslySetInnerHTML={{ __html: JSON.stringify(eventsJsonLd()).replace(/</g, '\\u003c') }}
             />
             <Snowfall />
 
