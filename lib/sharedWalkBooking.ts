@@ -115,7 +115,7 @@ export async function attachSide(
 
     const existing = await client.query(
         `SELECT id, dog_id_1, dog_id_2, duration_minutes, price_pounds, shared_walk_id,
-                google_event_id, cancellation_token, service_type, series_id, series_index
+                google_event_id, cancellation_token, service_type, status, series_id, series_index
            FROM hunters_hounds.bookings
           WHERE owner_id = $1
             AND start_time = $2
@@ -144,6 +144,16 @@ export async function attachSide(
         if (b.duration_minutes !== durationMinutes) {
             throw new Refusal(
                 `${person.owner_name}'s existing walk at that time is ${b.duration_minutes} minutes, not ${durationMinutes}. Choose ${b.duration_minutes} minutes for ${person.dog_name}, or change that booking first.`
+            );
+        }
+        // A walk that has been paid for keeps the price that was paid. Making
+        // it shared at a different price would rewrite a settled invoice.
+        if (
+            b.status === "completed & paid" &&
+            (b.price_pounds === null || Math.abs(Number(b.price_pounds) - side.price) >= 0.005)
+        ) {
+            throw new Refusal(
+                `${person.owner_name}'s walk at that time is already paid at £${Number(b.price_pounds ?? 0).toFixed(2)}. Use that price for ${person.dog_name}, or leave this walk as it is.`
             );
         }
         // Very old bookings have no cancellation link; give this one a link now.

@@ -1,19 +1,23 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { promises as fs } from "fs";
 import path from "path";
-import { exec } from "child_process";
+import { execFile } from "child_process";
 import { promisify } from "util";
 import { isAuthenticated, unauthorizedResponse } from "@/lib/auth";
 
-const execAsync = promisify(exec);
+// execFile, not exec: the file name is handed to ffmpeg as an argument and is
+// never read by a shell, so a name containing quotes, $ or ; cannot run a command.
+const execFileAsync = promisify(execFile);
 
 const NEWSLETTER_MEDIA_DIR = "/app/hunter-media/newsletter";
 const VIDEO_EXTENSIONS = [".mp4", ".mov", ".webm", ".avi", ".m4v"];
 
 async function getVideoDuration(videoPath: string): Promise<number> {
     try {
-        const { stdout } = await execAsync(
-            `ffprobe -v quiet -show_entries format=duration -of csv=p=0 "${videoPath}"`
+        const { stdout } = await execFileAsync(
+            "ffprobe",
+            ["-v", "quiet", "-show_entries", "format=duration", "-of", "csv=p=0", videoPath],
+            { timeout: 30_000 }
         );
         const d = parseFloat(stdout.trim());
         return isNaN(d) ? 10 : d;
@@ -52,7 +56,7 @@ export async function GET(request: NextRequest) {
 async function applyFaststart(videoPath: string): Promise<void> {
     const tempPath = `${videoPath}.faststart.mp4`;
     try {
-        await execAsync(`ffmpeg -i "${videoPath}" -c copy -movflags +faststart "${tempPath}" -y`);
+        await execFileAsync("ffmpeg", ["-i", videoPath, "-c", "copy", "-movflags", "+faststart", tempPath, "-y"]);
         await fs.rename(tempPath, videoPath);
     } catch (err) {
         try { await fs.unlink(tempPath); } catch { /* ignore */ }
@@ -70,7 +74,7 @@ export async function POST(request: NextRequest) {
 
         // Check ffmpeg
         try {
-            await execAsync("ffmpeg -version");
+            await execFileAsync("ffmpeg", ["-version"]);
         } catch {
             return NextResponse.json({ error: "FFmpeg is not available" }, { status: 500 });
         }
@@ -110,9 +114,10 @@ export async function POST(request: NextRequest) {
                 if (needsThumb) {
                     const duration = await getVideoDuration(videoPath);
                     const seekTime = Math.min(1, duration * 0.1);
-                    await execAsync(
-                        `ffmpeg -i "${videoPath}" -ss ${seekTime} -vframes 1 -vf "scale=1280:-1" -q:v 2 -update 1 "${thumbPath}" -y`
-                    );
+                    await execFileAsync("ffmpeg", [
+                        "-i", videoPath, "-ss", String(seekTime), "-vframes", "1",
+                        "-vf", "scale=1280:-1", "-q:v", "2", "-update", "1", thumbPath, "-y",
+                    ]);
                     thumbnailGenerated = true;
                 }
 

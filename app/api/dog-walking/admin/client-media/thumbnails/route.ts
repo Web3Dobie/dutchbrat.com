@@ -2,12 +2,14 @@ import { NextResponse, type NextRequest } from "next/server";
 import { promises as fs } from "fs";
 import path from "path";
 import sharp from "sharp";
-import { exec } from "child_process";
+import { execFile } from "child_process";
 import { promisify } from "util";
 import { isAuthenticated, unauthorizedResponse } from "@/lib/auth";
 import { getPool } from '@/lib/database';
 
-const execAsync = promisify(exec);
+// execFile, not exec: the file name is handed to ffmpeg as an argument and is
+// never read by a shell, so a name containing quotes, $ or ; cannot run a command.
+const execFileAsync = promisify(execFile);
 
 // Database connection
 const pool = getPool();
@@ -21,7 +23,7 @@ const THUMBNAIL_SIZE = 300; // pixels
 // Check if FFmpeg is available
 async function isFFmpegAvailable(): Promise<boolean> {
     try {
-        await execAsync("ffmpeg -version");
+        await execFileAsync("ffmpeg", ["-version"]);
         return true;
     } catch {
         return false;
@@ -31,8 +33,11 @@ async function isFFmpegAvailable(): Promise<boolean> {
 // Get video duration in seconds
 async function getVideoDuration(videoPath: string): Promise<number> {
     try {
-        const command = `ffprobe -v quiet -show_entries format=duration -of csv=p=0 "${videoPath}"`;
-        const { stdout } = await execAsync(command);
+        const { stdout } = await execFileAsync(
+            "ffprobe",
+            ["-v", "quiet", "-show_entries", "format=duration", "-of", "csv=p=0", videoPath],
+            { timeout: 30_000 }
+        );
         const duration = parseFloat(stdout.trim());
         return isNaN(duration) ? 10 : duration;
     } catch {
@@ -58,9 +63,12 @@ async function generateVideoThumbnail(
         const extractTime = Math.min(1, duration * 0.1);
 
         // Extract frame using FFmpeg
-        const extractCommand = `ffmpeg -i "${videoPath}" -ss ${extractTime} -vframes 1 -q:v 2 "${tempFramePath}" -y`;
         console.log(`Extracting frame from video: ${filename} at ${extractTime}s`);
-        await execAsync(extractCommand);
+        await execFileAsync(
+            "ffmpeg",
+            ["-i", videoPath, "-ss", String(extractTime), "-vframes", "1", "-q:v", "2", tempFramePath, "-y"],
+            { timeout: 120_000 }
+        );
 
         // Check if frame was extracted
         await fs.access(tempFramePath);
@@ -115,7 +123,17 @@ export async function POST(request: NextRequest) {
         const errors: string[] = [];
 
         for (const row of result.rows) {
-            const originalPath = path.join(CLIENT_MEDIA_DIR, row.file_path);
+            // A video's original is deleted once it is safely copied elsewhere;
+            // the streamed copy in optimized/ is then the only one here, and a
+            // thumbnail can be made from it just as well.
+            let originalPath = path.join(CLIENT_MEDIA_DIR, row.file_path);
+            if (row.media_type === "video") {
+                const streamed = path.join(CLIENT_MEDIA_DIR, "optimized", path.basename(row.file_path));
+                const haveOriginal = await fs.access(originalPath).then(() => true, () => false);
+                if (!haveOriginal && (await fs.access(streamed).then(() => true, () => false))) {
+                    originalPath = streamed;
+                }
+            }
             const thumbFilename = `thumb_${path.parse(row.filename).name}.jpg`;
             const thumbPath = path.join(THUMBNAILS_DIR, thumbFilename);
             const thumbRelativePath = `thumbnails/${thumbFilename}`;
