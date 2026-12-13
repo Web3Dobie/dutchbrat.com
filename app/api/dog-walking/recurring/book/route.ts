@@ -11,7 +11,7 @@ import { getPool } from '@/lib/database';
 import { getCalendar, getCalendarId } from '@/lib/googleCalendar';
 import { getWalkLimitForDate } from '@/lib/walkLimit';
 import { setBookingActor, adminActor, clientActor } from '@/lib/bookingHistory';
-import { getSeriesFreeRanges, slotIsFree, lockBookingDays, TRAVEL_BUFFER_MINUTES } from '@/lib/walkAvailability';
+import { getWalkFreeRanges, slotIsFree, lockBookingDays } from '@/lib/walkAvailability';
 
 // --- Configuration ---
 const TIMEZONE = "Europe/London";
@@ -132,8 +132,8 @@ export async function POST(request: NextRequest) {
         }
 
         // A client's series: are the chosen times still free? The answers they
-        // picked from may be stale. Checked by the same rules the series
-        // availability check used. The admin is not checked: Ernesto books
+        // picked from may be stale. Checked by the same calculation that
+        // offered them (lib/walkAvailability.ts). The admin is not checked: Ernesto books
         // over existing walks on purpose.
         if (actor.kind !== 'admin') {
             const wellFormed = confirmed_dates.every(d =>
@@ -143,11 +143,6 @@ export async function POST(request: NextRequest) {
                 return NextResponse.json({ error: "Invalid dates in request" }, { status: 400 });
             }
             await lockBookingDays(client, confirmed_dates.map(d => d.date));
-            const bufferResult = await client.query(
-                'SELECT extended_travel_time FROM hunters_hounds.owners WHERE id = $1',
-                [owner_id]
-            );
-            const travelBuffer = bufferResult.rows[0]?.extended_travel_time === true ? 30 : TRAVEL_BUFFER_MINUTES;
             const taken: string[] = [];
             for (const { date, time } of confirmed_dates) {
                 const [h, m] = time.split(':').map(Number);
@@ -155,7 +150,7 @@ export async function POST(request: NextRequest) {
                 const slotStart = new TZDate(date, TIMEZONE);
                 slotStart.setHours(h, m, 0, 0);
                 const slotEnd = new Date(slotStart.getTime() + duration_minutes * 60000);
-                const freeRanges = await getSeriesFreeRanges(day, duration_minutes, travelBuffer);
+                const freeRanges = await getWalkFreeRanges(date);
                 if (!slotIsFree(freeRanges, new Date(slotStart.getTime()), slotEnd)) {
                     taken.push(`${format(day, "EEE d MMM")} at ${time}`);
                 }

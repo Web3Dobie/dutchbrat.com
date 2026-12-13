@@ -43,6 +43,17 @@ export function londonDay(instant: Date | string): string {
  * (YYYY-MM-DD), inside working hours. Empty when the day is blocked.
  * excludeBookingId: a booking being moved, whose own calendar event must not
  * count against it.
+ *
+ * The rules, confirmed by Ernesto 2026-12-13, for every client booking path
+ * (single walk, series, reschedule):
+ *   - multi-day sitting: walks carry on around it (lib/walkLimit.ts caps them
+ *     at 4 a day);
+ *   - single-day sitting, ANY length: no walks while it is on, walks before
+ *     and after are fine. Whether he can walk during a long one depends on the
+ *     hours, so the client asks and he books it himself from the admin side.
+ *     Do not add a "6 hours or more" exemption;
+ *   - the travel gap around a booking is that booking's own client's (15 min,
+ *     30 for extended travel), not the requesting client's.
  */
 export async function getWalkFreeRanges(
     dateQuery: string,
@@ -236,159 +247,6 @@ export async function getWalkFreeRanges(
     }
 
     return availableRanges;
-}
-
-/**
- * Free ranges as the SERIES availability check works them out. Its rules differ
- * a little from getWalkFreeRanges (one travel gap for every event, and a
- * single-day sitting of 6+ hours does not block), so a series is checked at
- * booking time by the same rules it was offered under.
- */
-export async function getSeriesFreeRanges(
-    targetDate: Date,
-    durationMinutes: number,
-    travelBufferMinutes: number
-): Promise<TimeRange[]> {
-    const dayStart = startOfDay(targetDate);
-    const dayEnd = endOfDay(targetDate);
-
-    // Fetch Google Calendar events
-    const res = await calendar.events.list({
-        calendarId: getCalendarId(),
-        timeMin: dayStart.toISOString(),
-        timeMax: dayEnd.toISOString(),
-        singleEvents: true,
-        orderBy: "startTime",
-    });
-
-    const busyEvents = res.data.items || [];
-
-    // Check for all-day blocking events (non-Hunter's Hounds events)
-    const hasAllDayBlock = busyEvents.some((event) => {
-        if (event.start?.date && event.end?.date) {
-            // All-day event detected - check if it's a Hunter's Hounds business event
-            const description = event.description || '';
-            const summary = event.summary || '';
-
-            // Allow walks during Dog Sitting events (check both summary and description)
-            // Standardized format: summary includes "Dog Sitting" and description has "Booking Type: Multi-Day"
-            // Legacy format: summary includes "Multi-Day Dog Sitting" or description has "Multi-day booking"
-            if (summary.includes('Multi-Day Dog Sitting')) return false;
-            if (summary.includes('Dog Sitting')) return false;
-            if (description.includes('Multi-day booking')) return false;
-            if (description.includes('Booking Type: Multi-Day')) return false;
-
-            // Any other all-day event is a blocking event (vacation, personal time, etc.)
-            return true;
-        }
-        return false;
-    });
-
-    // If there's an all-day block on this date, return no availability
-    if (hasAllDayBlock) {
-        return [];
-    }
-
-    // Define working hours
-    const workDayStart = new TZDate(targetDate, TIMEZONE);
-    workDayStart.setHours(WORKING_HOURS_START, 0, 0, 0);
-    const workDayEnd = new TZDate(targetDate, TIMEZONE);
-    workDayEnd.setHours(WORKING_HOURS_END, 0, 0, 0);
-
-    // Process and pad busy events (only timed events)
-    const paddedBusyTimes: TimeRange[] = busyEvents
-        .filter((event) => event.start?.dateTime && event.end?.dateTime)
-        .filter((event) => {
-            // Skip multi-day and long single-day sitting (allow walks during these)
-            const description = event.description || '';
-            const summary = event.summary || '';
-
-            // Multi-day sitting: standardized and legacy format checks
-            // Standardized: "Booking Type: Multi-Day" in description
-            // Legacy: "Multi-Day Dog Sitting" in summary or "Multi-day booking" in description
-            if (summary.includes('Multi-Day Dog Sitting')) return false;
-            if (description.includes('Multi-day booking')) return false;
-            if (description.includes('Booking Type: Multi-Day')) return false;
-
-            // Single-day long sitting (6+ hours): has "Dog Sitting" in summary and duration in description
-            if (summary.includes('Dog Sitting')) {
-                // Check duration from description
-                // Standardized format: "Duration: 6 hours" or "Duration: 360 minutes"
-                // Legacy format: same pattern
-                const minutesMatch = description.match(/Duration:\s*(\d+)\s*minutes/i);
-                const hoursMatch = description.match(/Duration:\s*(\d+)\s*hours?/i);
-
-                if (minutesMatch) {
-                    const minutes = parseInt(minutesMatch[1], 10);
-                    if (minutes >= 360) return false; // 6+ hours
-                } else if (hoursMatch) {
-                    const hours = parseInt(hoursMatch[1], 10);
-                    if (hours >= 6) return false;
-                }
-            }
-
-            return true;
-        })
-        .map((event) => {
-            const start = new Date(event.start!.dateTime!);
-            const end = new Date(event.end!.dateTime!);
-
-            const isFirstBooking = start.getTime() === workDayStart.getTime();
-            const isLastBooking = end.getTime() === workDayEnd.getTime();
-
-            const paddedStart = isFirstBooking
-                ? start
-                : new Date(start.getTime() - travelBufferMinutes * 60000);
-            const paddedEnd = isLastBooking
-                ? end
-                : new Date(end.getTime() + travelBufferMinutes * 60000);
-
-            return { start: paddedStart, end: paddedEnd };
-        });
-
-    // Merge overlapping busy times
-    const mergedBusyTimes: TimeRange[] = [];
-    if (paddedBusyTimes.length > 0) {
-        paddedBusyTimes.sort((a, b) => a.start.getTime() - b.start.getTime());
-        let currentMerge = { ...paddedBusyTimes[0] };
-        for (let i = 1; i < paddedBusyTimes.length; i++) {
-            const nextEvent = paddedBusyTimes[i];
-            if (nextEvent.start.getTime() <= currentMerge.end.getTime()) {
-                currentMerge.end = max([currentMerge.end, nextEvent.end]);
-            } else {
-                mergedBusyTimes.push(currentMerge);
-                currentMerge = { ...nextEvent };
-            }
-        }
-        mergedBusyTimes.push(currentMerge);
-    }
-
-    // Calculate free ranges
-    const availableRanges: TimeRange[] = [];
-    let currentFreeStart = workDayStart;
-
-    for (const busyBlock of mergedBusyTimes) {
-        if (isBefore(currentFreeStart, busyBlock.start)) {
-            availableRanges.push({
-                start: currentFreeStart,
-                end: busyBlock.start,
-            });
-        }
-        currentFreeStart = max([currentFreeStart, busyBlock.end]);
-    }
-
-    if (isBefore(currentFreeStart, workDayEnd)) {
-        availableRanges.push({
-            start: currentFreeStart,
-            end: workDayEnd,
-        });
-    }
-
-    // Filter out ranges too short for the requested duration
-    return availableRanges.filter(range => {
-        const rangeDuration = (range.end.getTime() - range.start.getTime()) / 60000;
-        return rangeDuration >= durationMinutes;
-    });
 }
 
 /**

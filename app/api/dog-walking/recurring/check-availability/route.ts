@@ -15,7 +15,7 @@ import { TZDate } from "@date-fns/tz";
 import { getPool } from '@/lib/database';
 import { getCalendar, getCalendarId } from '@/lib/googleCalendar';
 import { getWalkLimitForDate } from '@/lib/walkLimit';
-import { getSeriesFreeRanges } from '@/lib/walkAvailability';
+import { getWalkFreeRanges } from '@/lib/walkAvailability';
 
 // --- Configuration ---
 const TIMEZONE = "Europe/London";
@@ -166,11 +166,7 @@ export async function POST(request: NextRequest) {
             }
 
             // Get availability for this date
-            const availability = await getSeriesFreeRanges(
-                targetDate,
-                duration_minutes,
-                travelBufferMinutes
-            );
+            const availability = await getWalkFreeRanges(dateStr);
 
             // Check if preferred time fits
             const preferredStart = new TZDate(targetDate, TIMEZONE);
