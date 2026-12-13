@@ -4,10 +4,48 @@ import { markBookingsPaid, systemActor } from '@/lib/bookingHistory';
 import { matchPaymentToOwner, possibleMatchMessage, type MatchedBooking } from '@/lib/paymentMatcher';
 import { sendTelegramNotification } from '@/lib/telegram';
 import { format } from 'date-fns';
+import { createHash } from 'crypto';
 import { TZDate } from "@date-fns/tz";
 import { getServiceDisplayName } from '@/lib/serviceTypes';
 
 const pool = getPool();
+
+const DUPLICATE_WINDOW_MINUTES = 10;
+
+/**
+ * Record this notification and say whether the same one (same title and text)
+ * already arrived in the last few minutes. See sql/create_payment_notifications.sql.
+ * A failure here must never stop a payment being processed: it is logged and
+ * the notification is treated as new.
+ */
+async function alreadyHandled(rawTitle: string, rawText: string, senderName: string, amountPounds: number): Promise<boolean> {
+    const fingerprint = createHash('sha256').update(`${rawTitle}\n${rawText}`).digest('hex');
+    const client = await pool.connect();
+    try {
+        await client.query('BEGIN');
+        // Two copies arriving in the same instant are taken one after the other.
+        await client.query(`SELECT pg_advisory_xact_lock(hashtext('hh-payment:' || $1))`, [fingerprint]);
+        const prior = await client.query(
+            `SELECT 1 FROM hunters_hounds.payment_notifications
+              WHERE fingerprint = $1 AND received_at > now() - make_interval(mins => $2) LIMIT 1`,
+            [fingerprint, DUPLICATE_WINDOW_MINUTES]
+        );
+        await client.query(
+            `INSERT INTO hunters_hounds.payment_notifications (fingerprint, sender_name, amount_pounds)
+             VALUES ($1, $2, $3)`,
+            [fingerprint, senderName.slice(0, 200), amountPounds]
+        );
+        await client.query(`DELETE FROM hunters_hounds.payment_notifications WHERE received_at < now() - interval '90 days'`);
+        await client.query('COMMIT');
+        return prior.rows.length > 0;
+    } catch (err) {
+        await client.query('ROLLBACK').catch(() => undefined);
+        console.error('[payment-notify] duplicate check failed, treating as new:', (err as Error).message);
+        return false;
+    } finally {
+        client.release();
+    }
+}
 
 interface PaymentNotifyRequest {
     raw_title?: string;
@@ -84,6 +122,13 @@ export async function POST(request: NextRequest) {
             );
         }
         return NextResponse.json({ ignored: true }, { status: 200 });
+    }
+
+    if (await alreadyHandled(raw_title, raw_text, sender_name, amount_pounds)) {
+        await sendTelegramNotification(
+            `♻️ DUPLICATE PAYMENT NOTIFICATION IGNORED\n\nFrom: ${sender_name}\nAmount: £${amount_pounds.toFixed(2)}\n\nThe same notification arrived less than ${DUPLICATE_WINDOW_MINUTES} minutes ago and was already handled, so nothing was marked paid this time. If the client really did pay the same amount twice, mark the second one in the admin console.`
+        );
+        return NextResponse.json({ success: true, duplicate: true });
     }
 
     try {

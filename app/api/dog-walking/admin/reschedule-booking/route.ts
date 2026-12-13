@@ -127,7 +127,7 @@ export async function POST(request: NextRequest) {
         console.log(`[Admin] Reschedule check: booking_id=${bookingIdNum}, new_start=${data.new_start_time}, new_end=${data.new_end_time}`);
 
         const conflictQuery = `
-            SELECT id, start_time, end_time, service_type, duration_minutes FROM hunters_hounds.bookings
+            SELECT id, start_time, end_time, service_type, duration_minutes, shared_walk_id FROM hunters_hounds.bookings
             WHERE id != $1
             AND status = 'confirmed'
             AND (
@@ -153,6 +153,11 @@ export async function POST(request: NextRequest) {
 
         const actualConflicts = conflictResult.rows.filter(row => {
             if (Number(row.id) === bookingIdNum) return false;
+
+            // The other half of the same shared walk is the same walk, not a
+            // clash. Without this the second household could never follow the
+            // first to a new time.
+            if (booking.shared_walk_id && row.shared_walk_id === booking.shared_walk_id) return false;
 
             const serviceType = (row.service_type || '').toLowerCase();
             const isSitting = serviceType.includes('sitting');

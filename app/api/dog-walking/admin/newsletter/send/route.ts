@@ -138,6 +138,24 @@ export async function POST(request: NextRequest) {
             }
         }
 
+        // Claim the newsletter before the first email goes. The send takes
+        // about a second per recipient, and "already sent" used to be recorded
+        // only at the very end, so a second press, a reload or a retry during
+        // that time emailed everyone again. Only one request can win this.
+        const claim = await client.query(
+            `UPDATE hunters_hounds.newsletters
+                SET sent_at = CURRENT_TIMESTAMP
+              WHERE id = $1 AND sent_at IS NULL
+              RETURNING id`,
+            [newsletter_id]
+        );
+        if (claim.rows.length === 0) {
+            return NextResponse.json(
+                { error: "This newsletter has already been sent, or is being sent right now" },
+                { status: 409 }
+            );
+        }
+
         // Send to each recipient
         let successCount = 0;
         let failCount = 0;
@@ -213,6 +231,19 @@ export async function POST(request: NextRequest) {
                     `, [newsletter_id, recipient.ownerId]);
                 }
             }
+        }
+
+        // Nobody received it (email service down, bad key): release the
+        // claim so it can be sent again once the cause is fixed.
+        if (successCount === 0) {
+            await client.query(
+                `UPDATE hunters_hounds.newsletters SET sent_at = NULL WHERE id = $1`,
+                [newsletter_id]
+            );
+            return NextResponse.json(
+                { error: `Newsletter was NOT sent: all ${failCount} emails failed. It can be sent again.`, errors },
+                { status: 502 }
+            );
         }
 
         // Mark newsletter as sent

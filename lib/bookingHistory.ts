@@ -103,7 +103,10 @@ export async function markBookingsPaid(
         await client.query('BEGIN');
         await setBookingActor(client, actor);
         await client.query(
-            `UPDATE hunters_hounds.bookings SET status = 'completed & paid' WHERE id = ANY($1)`,
+            // Only bookings still owing: never revive a cancelled booking or
+            // re-mark one that was paid in the meantime.
+            `UPDATE hunters_hounds.bookings SET status = 'completed & paid'
+              WHERE id = ANY($1) AND status IN ('completed', 'confirmed')`,
             [bookingIds]
         );
         await client.query('COMMIT');
