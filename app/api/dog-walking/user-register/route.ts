@@ -4,6 +4,8 @@ import { sendEmail } from "@/lib/emailService";
 import { generateWelcomeEmail, type WelcomeEmailData } from "@/lib/emailTemplates";
 import { getPool } from '@/lib/database';
 import { formatDogAge, formatDogBirthday } from '@/lib/dogAge';
+import { isAuthenticated } from '@/lib/auth';
+import { clientIp, rateLimit, tooManyRequests } from '@/lib/rateLimit';
 import { CUSTOMER_COOKIE, CUSTOMER_COOKIE_OPTIONS, CUSTOMER_TTL_SECONDS, signSession } from '@/lib/session';
 
 // --- Database Connection ---
@@ -26,9 +28,67 @@ interface RegisterRequest {
     photoSharingConsent?: boolean | null;
 }
 
+// --- Abuse limits -----------------------------------------------------------
+// This endpoint is open to the world by design (a new client registers while
+// booking) and sends a welcome email FROM the business address TO whatever
+// address was typed, containing the names that were typed. Unlimited, that is a
+// way to send strangers text of the caller's choosing under Hunter's Hounds'
+// name. So: few registrations per visitor and overall (real ones run at about
+// one or two a month), and names that can only be names.
+const PER_IP_LIMIT = 3;          // per hour
+const OVERALL_LIMIT = 10;        // per hour, everyone together
+const WINDOW_SECONDS = 3600;
+
+const LETTERS = "A-Za-z\\u00C0-\\u024F";
+// A dot only where an initial or title ends ("J. Smith", "St. Bernard"): never
+// inside a word, which is what makes text into a web address.
+const NO_ADDRESS_DOT = /\.(?=\S)/;
+const NAME_RE = new RegExp(`^[${LETTERS}][${LETTERS}0-9' .&-]*$`);
+// Dog names get brackets too: "(Big) Teddy" is a real one.
+const DOG_NAME_RE = new RegExp(`^[${LETTERS}(][${LETTERS}0-9' .&()-]*$`);
+const BREED_RE = new RegExp(`^[${LETTERS}][${LETTERS}0-9' .,&()/-]*$`);
+const EMAIL_RE = /^[^\s@<>"]+@[^\s@<>"]+\.[^\s@<>"]{2,}$/;
+const PHONE_RE = /^[+0-9][0-9 ()-]{6,19}$/;
+const LINK_RE = /https?:|www\.|[<>]/i;
+
+/** Returns what is wrong with the form, in words for the person filling it in, or null. */
+function invalidReason(d: RegisterRequest): string | null {
+    const s = (v: unknown) => (typeof v === 'string' ? v.trim() : '');
+    const name = s(d.ownerName), dog = s(d.dogName), breed = s(d.dogBreed);
+    if (name.length > 60 || !NAME_RE.test(name) || NO_ADDRESS_DOT.test(name)) {
+        return "Please enter your name using letters only (up to 60 characters).";
+    }
+    if (dog.length > 40 || !DOG_NAME_RE.test(dog) || NO_ADDRESS_DOT.test(dog)) {
+        return "Please enter your dog's name using letters only (up to 40 characters).";
+    }
+    if (breed.length > 60 || !BREED_RE.test(breed) || NO_ADDRESS_DOT.test(breed)) {
+        return "Please enter your dog's breed using letters only (up to 60 characters).";
+    }
+    if (s(d.email).length > 120 || !EMAIL_RE.test(s(d.email))) return "Please enter a valid email address.";
+    if (!PHONE_RE.test(s(d.phone))) return "Please enter a valid phone number.";
+    const address = s(d.address);
+    if (address.length > 200 || LINK_RE.test(address)) return "Please enter your address (up to 200 characters, no web links).";
+    return null;
+}
+
+/** Telegram is sent with parse_mode HTML: unescaped text breaks or drops the alert. */
+const tg = (v: unknown) => String(v ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+
 // --- Main POST Function ---
 export async function POST(request: NextRequest) {
-    const data: RegisterRequest = await request.json();
+    // Ernesto registering a client from the admin console is not limited.
+    const byAdmin = isAuthenticated(request);
+    if (!byAdmin) {
+        const perIp = rateLimit(`register:ip:${clientIp(request)}`, PER_IP_LIMIT, WINDOW_SECONDS);
+        if (!perIp.allowed) return tooManyRequests(perIp.retryAfter);
+    }
+
+    let data: RegisterRequest;
+    try {
+        data = await request.json();
+    } catch {
+        return NextResponse.json({ error: "Invalid request" }, { status: 400 });
+    }
 
     // --- Enhanced Data Validation ---
     if (
@@ -67,6 +127,21 @@ export async function POST(request: NextRequest) {
             { error: "Please choose whether we may share photos of your dog" },
             { status: 400 }
         );
+    }
+
+    const reason = invalidReason(data);
+    if (reason) {
+        return NextResponse.json({ error: reason }, { status: 400 });
+    }
+
+    // Counted only for forms that would otherwise go through, so a typo does
+    // not use up the allowance.
+    if (!byAdmin) {
+        const overall = rateLimit('register:all', OVERALL_LIMIT, WINDOW_SECONDS);
+        if (!overall.allowed) {
+            console.warn('[register] overall hourly limit reached');
+            return tooManyRequests(overall.retryAfter);
+        }
     }
 
     const client = await pool.connect();
@@ -131,14 +206,14 @@ export async function POST(request: NextRequest) {
             const telegramMessage = `
 👋 <b>NEW CUSTOMER REGISTERED!</b>
 
-<b>Customer:</b> ${data.ownerName}
-<b>Phone:</b> ${data.phone}
-<b>Email:</b> ${data.email}
-<b>Address:</b> ${data.address}
+<b>Customer:</b> ${tg(data.ownerName)}
+<b>Phone:</b> ${tg(data.phone)}
+<b>Email:</b> ${tg(data.email)}
+<b>Address:</b> ${tg(data.address)}
 <b>Photo Sharing:</b> ${data.photoSharingConsent ? '✅ Allowed' : '❌ Not allowed'}
 
-<b>First Dog:</b> ${data.dogName}
-<b>Breed:</b> ${data.dogBreed}
+<b>First Dog:</b> ${tg(data.dogName)}
+<b>Breed:</b> ${tg(data.dogBreed)}
 <b>Birthday:</b> ${data.dogBirthday ? `${formatDogBirthday(data.dogBirthday)} (${formatDogAge(data.dogBirthday)} old)` : `${data.dogAge} years (no birthday recorded)`}
 
 <i>Customer registered and welcome email sent!</i>
