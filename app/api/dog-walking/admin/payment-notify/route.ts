@@ -1,7 +1,7 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { getPool } from '@/lib/database';
 import { markBookingsPaid, systemActor } from '@/lib/bookingHistory';
-import { matchPaymentToOwner, type MatchedBooking } from '@/lib/paymentMatcher';
+import { matchPaymentToOwner, possibleMatchMessage, type MatchedBooking } from '@/lib/paymentMatcher';
 import { sendTelegramNotification } from '@/lib/telegram';
 import { format } from 'date-fns';
 import { TZDate } from "@date-fns/tz";
@@ -96,7 +96,14 @@ export async function POST(request: NextRequest) {
             return NextResponse.json({ success: true, matched: false });
         }
 
-        const { owner, bookings, expectedTotal, wasNewAccountName } = matchResult;
+        // Only a guess at who paid: say so and mark nothing.
+        if (!matchResult.owner) {
+            await sendTelegramNotification(possibleMatchMessage(sender_name, amount_pounds, matchResult.candidates));
+            return NextResponse.json({ success: true, matched: false, possible: matchResult.candidates.map(c => c.id) });
+        }
+
+        const { bookings, expectedTotal, wasNewAccountName } = matchResult;
+        const owner = matchResult.owner;
 
         const preferenceLabel = owner.payment_preference === 'per_service'
             ? 'per-service payer'

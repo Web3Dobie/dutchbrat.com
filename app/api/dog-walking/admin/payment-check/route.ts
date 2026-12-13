@@ -3,7 +3,7 @@ import { getPool } from '@/lib/database';
 import { markBookingsPaid, systemActor } from '@/lib/bookingHistory';
 import { fetchUnreadRevolutEmails } from '@/lib/emailPoller';
 import { parseRevolutEmail } from '@/lib/paymentParser';
-import { matchPaymentToOwner, type MatchedBooking } from '@/lib/paymentMatcher';
+import { matchPaymentToOwner, possibleMatchMessage, type MatchedBooking } from '@/lib/paymentMatcher';
 import { sendTelegramNotification } from '@/lib/telegram';
 import { format } from 'date-fns';
 import { TZDate } from "@date-fns/tz";
@@ -52,8 +52,16 @@ export async function POST(request: NextRequest) {
                 continue;
             }
 
+            // Only a guess at who paid: say so and mark nothing.
+            if (!matchResult.owner) {
+                await sendTelegramNotification(possibleMatchMessage(senderName, amountPounds, matchResult.candidates));
+                unmatched++;
+                continue;
+            }
+
             matched++;
-            const { owner, bookings, expectedTotal, wasNewAccountName } = matchResult;
+            const { bookings, expectedTotal, wasNewAccountName } = matchResult;
+            const owner = matchResult.owner;
 
             const preferenceLabel = owner.payment_preference === 'per_service'
                 ? 'per-service payer'
