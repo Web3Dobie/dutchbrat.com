@@ -183,29 +183,36 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
   return (
     <html lang="en">
       <head>
-        {/* Enhanced Google Analytics with domain tracking */}
-        <Script
-          src="https://www.googletagmanager.com/gtag/js?id=G-XRESBQDDQ7"
-          strategy="afterInteractive"
-        />
-        <Script id="google-analytics" strategy="afterInteractive">
-          {`
-            window.dataLayer = window.dataLayer || [];
-            function gtag(){dataLayer.push(arguments);}
-            gtag('js', new Date());
-            gtag('config', 'G-XRESBQDDQ7', {
-              page_location: window.location.href,
-              page_title: document.title,
-              custom_map: {'custom1': 'domain_type'}
-            });
+        {/* Google Analytics: NOT on Hunter's Hounds (switched off 2026-12-13).
+            It sets cookies, which needs a visitor's consent in the UK, and that
+            site counts its own visits without cookies. Its privacy notice
+            (app/privacy) says there are no analytics cookies: keep the two in step. */}
+        {domainType !== 'hunters-hounds' && (
+          <>
+          <Script
+            src="https://www.googletagmanager.com/gtag/js?id=G-XRESBQDDQ7"
+            strategy="afterInteractive"
+          />
+          <Script id="google-analytics" strategy="afterInteractive">
+            {`
+              window.dataLayer = window.dataLayer || [];
+              function gtag(){dataLayer.push(arguments);}
+              gtag('js', new Date());
+              gtag('config', 'G-XRESBQDDQ7', {
+                page_location: window.location.href,
+                page_title: document.title,
+                custom_map: {'custom1': 'domain_type'}
+              });
             
-            // Track domain type for analytics
-            gtag('event', 'page_view', {
-              'custom1': '${domainType}',
-              'domain': window.location.hostname
-            });
-          `}
-        </Script>
+              // Track domain type for analytics
+              gtag('event', 'page_view', {
+                'custom1': '${domainType}',
+                'domain': window.location.hostname
+              });
+            `}
+          </Script>
+          </>
+        )}
 
         {/* Domain-specific Schema markup */}
         {/* A plain script tag, not next/script: next/script only adds this
