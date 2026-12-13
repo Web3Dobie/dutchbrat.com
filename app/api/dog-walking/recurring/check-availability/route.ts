@@ -1,5 +1,5 @@
 import { NextResponse, type NextRequest } from "next/server";
-import { resolveActor } from '@/lib/bookingActor';
+import { resolveActor, mayExceedBookingHorizon } from '@/lib/bookingActor';
 import {
     format,
     addDays,
@@ -22,7 +22,9 @@ const TIMEZONE = "Europe/London";
 const TRAVEL_BUFFER_MINUTES = 15;
 const WORKING_HOURS_START = 8;
 const WORKING_HOURS_END = 20;
-const MAX_WEEKS_AHEAD = 12;
+const MAX_WEEKS_AHEAD = 12;        // clients
+const ADMIN_MAX_WEEKS_AHEAD = 52;  // Ernesto plans a standing roster half a year or more ahead
+const DATES_CHECKED_AT_ONCE = 5;   // each date is a calendar lookup; a long series must not time out
 
 // --- Database Connection ---
 const pool = getPool();
@@ -69,7 +71,9 @@ interface CheckAvailabilityRequest {
     days_of_week?: number[]; // ISO weekday: 1=Mon, 7=Sun
     preferred_time: string; // HH:mm format
     start_date: string; // YYYY-MM-DD
-    weeks_ahead: number;
+    weeks_ahead?: number;
+    /** Alternative to weeks_ahead (the admin page sends this): last day, YYYY-MM-DD, exclusive. */
+    end_date?: string;
 }
 
 export async function POST(request: NextRequest) {
@@ -93,6 +97,7 @@ export async function POST(request: NextRequest) {
             preferred_time,
             start_date,
             weeks_ahead,
+            end_date,
         } = body;
 
         // Validate required fields
@@ -104,7 +109,16 @@ export async function POST(request: NextRequest) {
         }
 
         // Validate weeks_ahead
-        const validatedWeeksAhead = Math.min(weeks_ahead || 12, MAX_WEEKS_AHEAD);
+        // The length comes as weeks_ahead (client form) or as end_date (admin
+        // page). Until 2026-12-13 end_date was not read, so every admin series
+        // was 12 weeks whatever "Run for" said.
+        let requestedWeeks = Number(weeks_ahead) || 0;
+        if (!requestedWeeks && end_date && /^\d{4}-\d{2}-\d{2}$/.test(end_date)) {
+            const days = (Date.parse(`${end_date}T12:00:00Z`) - Date.parse(`${start_date}T12:00:00Z`)) / 86400000;
+            if (days > 0) requestedWeeks = Math.ceil(days / 7);
+        }
+        const maxWeeks = mayExceedBookingHorizon(actor) ? ADMIN_MAX_WEEKS_AHEAD : MAX_WEEKS_AHEAD;
+        const validatedWeeksAhead = Math.min(requestedWeeks || 12, maxWeeks);
 
         // Get travel buffer based on owner's extended_travel_time preference
         let travelBufferMinutes = TRAVEL_BUFFER_MINUTES;
@@ -137,7 +151,7 @@ export async function POST(request: NextRequest) {
         // Parse preferred time
         const [prefHour, prefMinute] = preferred_time.split(':').map(Number);
 
-        for (const dateStr of targetDates) {
+        const checkOne = async (dateStr: string): Promise<void> => {
             const targetDate = new TZDate(dateStr, TIMEZONE);
             const dayOfWeek = getDay(targetDate);
             const isWeekend = dayOfWeek === 0 || dayOfWeek === 6;
@@ -150,7 +164,7 @@ export async function POST(request: NextRequest) {
                     status: 'blocked',
                     reason: 'Walks not available on weekends'
                 });
-                continue;
+                return;
             }
 
             // Check walk limit during multi-day sitting
@@ -162,7 +176,7 @@ export async function POST(request: NextRequest) {
                     status: 'blocked',
                     reason: `Walk limit reached (${limitResult.currentWalkCount}/${limitResult.walkLimit} during active sitting)`
                 });
-                continue;
+                return;
             }
 
             // Get availability for this date
@@ -211,7 +225,16 @@ export async function POST(request: NextRequest) {
                     });
                 }
             }
+        };
+
+        // A few dates at a time, then back into date order.
+        for (let i = 0; i < targetDates.length; i += DATES_CHECKED_AT_ONCE) {
+            await Promise.all(targetDates.slice(i, i + DATES_CHECKED_AT_ONCE).map(checkOne));
         }
+        const byDate = (x: { date: string }, y: { date: string }) => x.date.localeCompare(y.date);
+        availableDates.sort(byDate);
+        conflictingDates.sort(byDate);
+        blockedDates.sort(byDate);
 
         return NextResponse.json({
             success: true,

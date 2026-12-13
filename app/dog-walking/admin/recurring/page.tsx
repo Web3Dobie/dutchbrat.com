@@ -43,6 +43,16 @@ const DURATIONS = [
 // standing roster is planned a half-year at a time.
 const WEEKS_OPTIONS = [4, 6, 8, 12, 16, 20, 26, 34, 39, 52];
 
+// "weekly" repeats the START DATE's weekday and ignores the day buttons, so it
+// is only right when the one chosen day is that weekday. Otherwise "custom",
+// which walks the calendar and keeps the chosen days.
+function seriesPattern(days: number[], start: string): "weekly" | "custom" {
+    if (days.length === 0 || !start) return "weekly";
+    if (days.length > 1) return "custom";
+    const startIsoDay = new Date(`${start}T12:00:00Z`).getUTCDay() || 7; // 1 = Mon … 7 = Sun
+    return days[0] === startIsoDay ? "weekly" : "custom";
+}
+
 interface SeriesRow {
     id: number;
     owner_id: number;
@@ -538,7 +548,7 @@ export default function AdminRecurringPage() {
                     owner_id: cOwner,
                     service_type: cDuration === 30 ? "Quick Walk (30 min)" : "Solo Walk",
                     duration_minutes: cDuration,
-                    recurrence_pattern: cDays.length > 1 ? "custom" : "weekly",
+                    recurrence_pattern: seriesPattern(cDays, cStart),
                     days_of_week: cDays,
                     preferred_time: cTime,
                     start_date: cStart,
@@ -603,7 +613,7 @@ export default function AdminRecurringPage() {
                     dog_id_2: cDog2 || null,
                     service_type: cDuration === 30 ? "Quick Walk (30 min)" : "Solo Walk",
                     duration_minutes: cDuration,
-                    recurrence_pattern: cDays.length > 1 ? "custom" : "weekly",
+                    recurrence_pattern: seriesPattern(cDays, cStart),
                     days_of_week: cDays,
                     preferred_time: cTime,
                     start_date: cStart,
