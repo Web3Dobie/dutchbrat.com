@@ -117,11 +117,14 @@ export async function POST(request: NextRequest, { params }: RouteParams) {
             bookingsToCancel = bookingResult.rows;
 
         } else if (cancel_type === 'series') {
-            // Cancel all remaining confirmed bookings in the series
+            // Cancel the confirmed bookings that have not started yet. A walk
+            // whose start time has passed is one that happened (or is under
+            // way) and is waiting to be marked completed: cancelling it told
+            // the client "no charges apply" and dropped it from invoicing.
             const bookingsResult = await client.query(
                 `SELECT id, google_event_id, start_time, series_index
                  FROM hunters_hounds.bookings
-                 WHERE series_id = $1 AND status = 'confirmed'
+                 WHERE series_id = $1 AND status = 'confirmed' AND start_time > NOW()
                  ORDER BY series_index
                  FOR UPDATE`,
                 [seriesIdNum]
@@ -147,12 +150,29 @@ export async function POST(request: NextRequest, { params }: RouteParams) {
                 `SELECT id, google_event_id, start_time, series_index
                  FROM hunters_hounds.bookings
                  WHERE series_id = $1 AND series_index >= $2 AND status = 'confirmed'
+                   AND start_time > NOW()
                  ORDER BY series_index
                  FOR UPDATE`,
                 [seriesIdNum, targetIndex]
             );
 
             bookingsToCancel = bookingsResult.rows;
+        }
+
+        if (bookingsToCancel.length === 0 && cancel_type === 'series') {
+            // Nothing left to cancel, but the series itself can still be ended
+            // so it stops showing as active.
+            await client.query(
+                `UPDATE hunters_hounds.booking_series SET status = 'cancelled' WHERE id = $1`,
+                [seriesIdNum]
+            );
+            await client.query('COMMIT');
+            return NextResponse.json({
+                success: true,
+                message: "Series ended. There were no upcoming bookings to cancel.",
+                cancelled_bookings: [],
+                cancel_type,
+            });
         }
 
         if (bookingsToCancel.length === 0) {
