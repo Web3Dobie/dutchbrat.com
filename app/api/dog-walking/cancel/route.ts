@@ -143,7 +143,13 @@ export async function POST(request: NextRequest) {
         // --- 1b. Late-cancellation fee (multi-day sittings only) ---
         // Computed before anything is destroyed, so an unacknowledged fee can
         // abort the cancellation with the calendar event still intact.
-        const feeResult = calculateCancellationFee(booking);
+        // The late-cancellation fee is for a CLIENT cancelling at short notice.
+        // When Ernesto cancels from the admin console no fee applies, and the
+        // "accept the fee" step is skipped (decided 2026-12-13). That step used
+        // to leave the admin screen unable to cancel such a sitting at all.
+        const feeResult = cancelAsAdmin
+            ? { ...calculateCancellationFee(booking), feeApplies: false }
+            : calculateCancellationFee(booking);
 
         if (feeResult.feeApplies && !data.acknowledge_fee) {
             await client.query("ROLLBACK");

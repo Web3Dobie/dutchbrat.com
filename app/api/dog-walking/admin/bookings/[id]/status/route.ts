@@ -100,6 +100,17 @@ export async function PUT(
                 );
             }
 
+            // A cancelled booking stays cancelled (decided 2026-12-13). Its
+            // calendar event is gone and the client has been told; setting it
+            // back to confirmed left a booking with no place in the diary.
+            if (booking.current_status === 'cancelled' && data.status !== 'cancelled') {
+                await client.query('ROLLBACK');
+                return NextResponse.json(
+                    { error: "A cancelled booking cannot be reinstated. Please create a new booking instead." },
+                    { status: 400 }
+                );
+            }
+
             // Prevent changing to the same status
             if (booking.current_status === data.status) {
                 await client.query('ROLLBACK');

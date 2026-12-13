@@ -4,7 +4,7 @@ import { markBookingsPaid, systemActor } from '@/lib/bookingHistory';
 import { matchPaymentToOwner, possibleMatchMessage, type MatchedBooking } from '@/lib/paymentMatcher';
 import { sendTelegramNotification } from '@/lib/telegram';
 import { format } from 'date-fns';
-import { createHash } from 'crypto';
+import { createHash, timingSafeEqual } from 'crypto';
 import { TZDate } from "@date-fns/tz";
 import { getServiceDisplayName } from '@/lib/serviceTypes';
 
@@ -47,6 +47,33 @@ async function alreadyHandled(rawTitle: string, rawText: string, senderName: str
     }
 }
 
+/** Compare two secrets without leaking, through timing, how much of a guess was right. */
+function safeEqual(a: string, b: string): boolean {
+    const x = createHash('sha256').update(a).digest();
+    const y = createHash('sha256').update(b).digest();
+    return timingSafeEqual(x, y);
+}
+
+/** The notification's title and text, from valid JSON or from the phone's template with awkward characters in it. */
+function readNotification(raw: string): PaymentNotifyRequest | null {
+    try {
+        const parsed = JSON.parse(raw);
+        if (parsed && typeof parsed === 'object') return parsed as PaymentNotifyRequest;
+    } catch {
+        // fall through to the forgiving reading
+    }
+    const field = (name: string): string | undefined => {
+        // Everything between "name":" and the quote that closes the value: the
+        // one followed by a comma and the next key, or by the closing brace.
+        const m = raw.match(new RegExp(`"${name}"\\s*:\\s*"([\\s\\S]*?)"\\s*(?:,\\s*"raw_(?:title|text)"\\s*:|\\}\\s*$)`));
+        return m ? m[1].replace(/\\n/g, '\n').replace(/\\"/g, '"') : undefined;
+    };
+    const raw_title = field('raw_title');
+    const raw_text = field('raw_text');
+    if (raw_title === undefined && raw_text === undefined) return null;
+    return { raw_title: raw_title ?? '', raw_text: raw_text ?? '' };
+}
+
 interface PaymentNotifyRequest {
     raw_title?: string;
     raw_text?: string;
@@ -55,18 +82,29 @@ interface PaymentNotifyRequest {
 export async function POST(request: NextRequest) {
     // Bearer token auth — called by Tasker on the phone, not a browser
     // Also accepts ?secret= query param since Tasker cannot send custom Authorization headers
-    const authHeader = request.headers.get('Authorization');
-    const urlSecret = request.nextUrl.searchParams.get('secret');
-    const secret = process.env.PAYMENT_CHECK_SECRET;
-
-    if (!secret || (authHeader !== `Bearer ${secret}` && urlSecret !== secret)) {
+    // The secret is accepted in the Authorization header ("Bearer <secret>") or,
+    // for now, as ?secret= in the address. PAYMENT_CHECK_SECRET_NEXT is a second
+    // secret accepted during a changeover, so the phone can be switched to the
+    // new one without a gap; it is then promoted and this line's twin removed.
+    const authHeader = request.headers.get('Authorization') || '';
+    const offered = authHeader.startsWith('Bearer ')
+        ? authHeader.slice(7).trim()
+        : (request.nextUrl.searchParams.get('secret') || '');
+    const accepted = [process.env.PAYMENT_CHECK_SECRET, process.env.PAYMENT_CHECK_SECRET_NEXT]
+        .filter((v): v is string => !!v && v.length >= 8);
+    if (!offered || !accepted.some((v) => safeEqual(v, offered))) {
         return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
     }
 
-    let data: PaymentNotifyRequest;
-    try {
-        data = await request.json();
-    } catch {
+    // The phone builds the body by pasting the notification's words into a
+    // JSON template. A quotation mark or a line break in those words makes it
+    // invalid JSON, and about a third of notifications were being refused with
+    // "Invalid JSON" before anyone saw them. Read it strictly first, then
+    // forgivingly.
+    const rawBody = await request.text();
+    const data = readNotification(rawBody);
+    if (!data) {
+        console.warn(`[payment-notify] body not readable (${rawBody.length} characters)`);
         return NextResponse.json({ error: 'Invalid JSON' }, { status: 400 });
     }
 
