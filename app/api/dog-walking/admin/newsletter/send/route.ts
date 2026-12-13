@@ -12,7 +12,14 @@ const pool = getPool();
 interface SendNewsletterRequest {
     newsletter_id: number;
     test_email?: string;  // If provided, send only to this email (test mode)
+    /** Send an already-sent newsletter to the subscribers who did not get it. */
+    resume?: boolean;
 }
+
+// Every copy (client and partner) is recorded in newsletter_history from this
+// date. Only newsletters sent since then can be resumed: for an older one the
+// records cannot say which partners received it.
+const COPIES_RECORDED_SINCE = new Date('2026-12-14T00:00:00Z');
 
 export async function POST(request: NextRequest) {
     if (!isAuthenticated(request)) {
@@ -20,10 +27,12 @@ export async function POST(request: NextRequest) {
     }
 
     const client = await pool.connect();
+    let lockKey: string | null = null;
 
     try {
         const data: SendNewsletterRequest = await request.json();
         const { newsletter_id, test_email } = data;
+        const resume = data.resume === true && !test_email;
 
         if (!newsletter_id) {
             return NextResponse.json(
@@ -49,10 +58,10 @@ export async function POST(request: NextRequest) {
 
         const newsletter = newsletterResult.rows[0];
 
-        // Don't allow re-sending (unless test mode)
-        if (newsletter.sent_at && !test_email) {
+        const resumable = !!newsletter.sent_at && new Date(newsletter.sent_at) >= COPIES_RECORDED_SINCE;
+        if (resume && !resumable) {
             return NextResponse.json(
-                { error: "This newsletter has already been sent" },
+                { error: "This newsletter cannot be resumed: either it has not been sent, or it was sent before each copy was recorded." },
                 { status: 400 }
             );
         }
@@ -138,6 +147,45 @@ export async function POST(request: NextRequest) {
             }
         }
 
+        // One send of a newsletter at a time, first send or resume.
+        if (!test_email) {
+            const key = `hh-newsletter-send:${newsletter_id}`;
+            const got = await client.query(`SELECT pg_try_advisory_lock(hashtext($1)) AS ok`, [key]);
+            if (!got.rows[0].ok) {
+                return NextResponse.json(
+                    { error: "This newsletter is being sent right now. Wait for it to finish." },
+                    { status: 409 }
+                );
+            }
+            lockKey = key;
+        }
+
+        // Already sent: nothing goes out again, except to people it never
+        // reached (a send that stopped half way, or emails that were refused).
+        if (newsletter.sent_at) {
+            const done = await client.query(
+                `SELECT owner_id, is_partner FROM hunters_hounds.newsletter_history
+                  WHERE newsletter_id = $1 AND email_status = 'sent'`,
+                [newsletter_id]
+            );
+            const reached = new Set(done.rows.map((r: { owner_id: number; is_partner: boolean }) => `${r.owner_id}:${r.is_partner}`));
+            const missed = emailsToSend.filter((r) => !reached.has(`${r.ownerId}:${!r.isPrimary}`));
+            if (!resume) {
+                return NextResponse.json(
+                    {
+                        error: "This newsletter has already been sent",
+                        ...(resumable && missed.length > 0 ? { missed: missed.length } : {}),
+                    },
+                    { status: 409 }
+                );
+            }
+            if (missed.length === 0) {
+                return NextResponse.json({ success: true, message: "Everyone has already received this newsletter", sent_count: 0, failed_count: 0 });
+            }
+            emailsToSend.length = 0;
+            emailsToSend.push(...missed);
+        }
+
         // Claim the newsletter before the first email goes. The send takes
         // about a second per recipient, and "already sent" used to be recorded
         // only at the very end, so a second press, a reload or a retry during
@@ -149,7 +197,7 @@ export async function POST(request: NextRequest) {
               RETURNING id`,
             [newsletter_id]
         );
-        if (claim.rows.length === 0) {
+        if (!resume && claim.rows.length === 0) {
             return NextResponse.json(
                 { error: "This newsletter has already been sent, or is being sent right now" },
                 { status: 409 }
@@ -204,14 +252,13 @@ export async function POST(request: NextRequest) {
                     }
                 }
 
-                // Record in history (only for primary to avoid duplicate owner entries)
-                if (recipient.isPrimary) {
-                    await client.query(`
-                        INSERT INTO hunters_hounds.newsletter_history
-                        (newsletter_id, owner_id, email_status)
-                        VALUES ($1, $2, 'sent');
-                    `, [newsletter_id, recipient.ownerId]);
-                }
+                // One record per copy, partner copies included: this is what
+                // says who a later resume still has to reach.
+                await client.query(`
+                    INSERT INTO hunters_hounds.newsletter_history
+                    (newsletter_id, owner_id, is_partner, email_status)
+                    VALUES ($1, $2, $3, 'sent');
+                `, [newsletter_id, recipient.ownerId, !recipient.isPrimary]);
 
                 successCount++;
 
@@ -222,19 +269,22 @@ export async function POST(request: NextRequest) {
                 failCount++;
                 errors.push(`${recipient.email}: ${emailError.message}`);
 
-                // Record failure in history (only for primary)
-                if (recipient.isPrimary) {
-                    await client.query(`
-                        INSERT INTO hunters_hounds.newsletter_history
-                        (newsletter_id, owner_id, email_status)
-                        VALUES ($1, $2, 'failed');
-                    `, [newsletter_id, recipient.ownerId]);
-                }
+                await client.query(`
+                    INSERT INTO hunters_hounds.newsletter_history
+                    (newsletter_id, owner_id, is_partner, email_status)
+                    VALUES ($1, $2, $3, 'failed');
+                `, [newsletter_id, recipient.ownerId, !recipient.isPrimary]).catch(() => {});
             }
         }
 
         // Nobody received it (email service down, bad key): release the
         // claim so it can be sent again once the cause is fixed.
+        if (successCount === 0 && resume) {
+            return NextResponse.json(
+                { error: `None of the ${failCount} remaining emails could be sent. Try again later.`, errors },
+                { status: 502 }
+            );
+        }
         if (successCount === 0) {
             await client.query(
                 `UPDATE hunters_hounds.newsletters SET sent_at = NULL WHERE id = $1`,
@@ -246,12 +296,18 @@ export async function POST(request: NextRequest) {
             );
         }
 
-        // Mark newsletter as sent
-        await client.query(`
-            UPDATE hunters_hounds.newsletters
-            SET sent_at = CURRENT_TIMESTAMP, recipient_count = $1, tracked = true
-            WHERE id = $2;
-        `, [successCount, newsletter_id]);
+        // Mark newsletter as sent. A resume adds to the count and keeps the
+        // original date.
+        await client.query(
+            resume
+                ? `UPDATE hunters_hounds.newsletters
+                      SET recipient_count = COALESCE(recipient_count, 0) + $1, tracked = true
+                    WHERE id = $2`
+                : `UPDATE hunters_hounds.newsletters
+                      SET sent_at = CURRENT_TIMESTAMP, recipient_count = $1, tracked = true
+                    WHERE id = $2`,
+            [successCount, newsletter_id]
+        );
 
         return NextResponse.json({
             success: true,
@@ -268,6 +324,9 @@ export async function POST(request: NextRequest) {
             { status: 500 }
         );
     } finally {
+        if (lockKey) {
+            await client.query(`SELECT pg_advisory_unlock(hashtext($1))`, [lockKey]).catch(() => {});
+        }
         client.release();
     }
 }

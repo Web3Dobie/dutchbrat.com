@@ -231,8 +231,18 @@ export async function POST(request: NextRequest) {
         // FIRST PASS: start background optimisation if there is anything to do.
         // If a pass is already running it will find new arrivals by itself.
         if (!optimizationRunning) {
-            const { ready, stillArriving } = await findUnoptimizedVideos();
-            if (ready.length > 0 || stillArriving > 0) {
+            // Claim the pass before the first await: two Scans arriving
+            // together both saw "not running" while the folder was being read
+            // and each started its own pass, two encodes on a 2-CPU box.
+            optimizationRunning = true;
+            let start = false;
+            try {
+                const { ready, stillArriving } = await findUnoptimizedVideos();
+                start = ready.length > 0 || stillArriving > 0;
+            } finally {
+                if (!start) optimizationRunning = false;
+            }
+            if (start) {
                 // Fire in background — does not block the response
                 runBackgroundOptimization().catch(err =>
                     console.error('Background video optimization error:', err)
@@ -295,6 +305,31 @@ export async function POST(request: NextRequest) {
             } catch (err) {
                 console.warn(`Could not process file ${filename}:`, err);
             }
+        }
+
+        // A video whose original has been cleared lives only in optimized/. If
+        // it is then unassigned it has no record and is not in originals/, so
+        // it used to vanish from the admin for good while staying on disk.
+        // List it here so it can be assigned again.
+        try {
+            const inOriginals = new Set(files);
+            for (const filename of await fs.readdir(OPTIMIZED_DIR)) {
+                const ext = path.extname(filename).toLowerCase();
+                if (!VIDEO_EXTENSIONS.includes(ext)) continue;
+                if (filename.includes('.tmp') || filename.includes('.reoptimizing.')) continue;
+                if (existingFilenames.has(filename) || inOriginals.has(filename)) continue;
+                const stats = await fs.stat(path.join(OPTIMIZED_DIR, filename));
+                if (stats.isDirectory()) continue;
+                pendingFiles.push({
+                    filename,
+                    filePath: `originals/${filename}`,
+                    mediaType: "video",
+                    fileSize: stats.size,
+                    takenAt: parseDateFromFilename(filename),
+                });
+            }
+        } catch (err) {
+            console.warn('Could not list streamed videos without a record:', err);
         }
 
         // Sort by date (newest first)

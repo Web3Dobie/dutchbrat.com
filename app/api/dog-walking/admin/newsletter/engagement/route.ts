@@ -37,18 +37,28 @@ export async function GET(request: NextRequest) {
 
         const [recipients, links] = await Promise.all([
             pool.query(
-                `SELECT o.id AS owner_id, o.owner_name, h.email_status,
+                `SELECT o.id AS owner_id, o.owner_name, h.email_status, h.sent_to_partner, h.sent_to_client,
                         count(*) FILTER (WHERE e.kind = 'open')::int  AS opens,
                         count(*) FILTER (WHERE e.kind = 'click')::int AS clicks,
                         bool_or(e.is_partner) FILTER (WHERE e.kind IS NOT NULL) AS partner_too,
                         min(e.occurred_at) FILTER (WHERE e.kind = 'open')  AS first_open,
                         max(e.occurred_at) AS last_seen
-                 FROM hunters_hounds.newsletter_history h
+                 FROM (
+                        -- One row per household: the client's copy and the
+                        -- partner's are recorded separately. 'sent' if either
+                        -- copy went.
+                        SELECT newsletter_id, owner_id,
+                               CASE WHEN bool_or(email_status = 'sent') THEN 'sent' ELSE 'failed' END AS email_status,
+                               bool_or(is_partner AND email_status = 'sent') AS sent_to_partner,
+                               bool_or(NOT is_partner AND email_status = 'sent') AS sent_to_client
+                          FROM hunters_hounds.newsletter_history
+                         GROUP BY newsletter_id, owner_id
+                      ) h
                  JOIN hunters_hounds.owners o ON o.id = h.owner_id
                  LEFT JOIN hunters_hounds.newsletter_events e
                         ON e.newsletter_id = h.newsletter_id AND e.owner_id = h.owner_id
                  WHERE h.newsletter_id = $1
-                 GROUP BY o.id, o.owner_name, h.email_status
+                 GROUP BY o.id, o.owner_name, h.email_status, h.sent_to_partner, h.sent_to_client
                  ORDER BY (count(*) FILTER (WHERE e.kind = 'click')) DESC,
                           (count(*) FILTER (WHERE e.kind = 'open')) DESC, o.owner_name`,
                 [id]

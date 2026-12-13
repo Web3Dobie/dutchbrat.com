@@ -52,6 +52,8 @@ interface RecurringBookRequest {
 
 export async function POST(request: NextRequest) {
     const client = await pool.connect();
+    let began = false;
+    let committed = false;
 
     try {
         const body: RecurringBookRequest = await request.json();
@@ -109,6 +111,7 @@ export async function POST(request: NextRequest) {
         }
 
         await client.query('BEGIN');
+        began = true;
         await setBookingActor(client, actor.kind === 'admin' ? adminActor(request) : clientActor(request));
 
         // Normalize service type
@@ -284,6 +287,7 @@ export async function POST(request: NextRequest) {
 
         // 2. Create individual bookings for each confirmed date
         const skippedByLimit: string[] = [];
+        const calendarQueue: Array<{ bookingId: number; event: ReturnType<typeof generateCalendarEvent> }> = [];
 
         for (let i = 0; i < confirmed_dates.length; i++) {
             const { date, time } = confirmed_dates[i];
@@ -361,31 +365,53 @@ export async function POST(request: NextRequest) {
                 seriesTotal: confirmed_dates.length,
             };
 
-            const event = generateCalendarEvent(calendarEventData, startDateTime, endDateTime, TIMEZONE);
-
-            const calendarResponse = await calendar.events.insert({
-                calendarId: getCalendarId(),
-                requestBody: event,
+            // The diary entry is made AFTER the bookings are saved (below).
+            // It used to be made here, one at a time inside the transaction:
+            // if a later walk then failed, everything was rolled back but the
+            // entries already made stayed in the diary with no booking behind
+            // them, and a year-long series took minutes.
+            calendarQueue.push({
+                bookingId,
+                event: generateCalendarEvent(calendarEventData, startDateTime, endDateTime, TIMEZONE),
             });
-
-            const googleEventId = calendarResponse.data.id || '';
-
-            // Update booking with Google Event ID
-            await client.query(
-                `UPDATE hunters_hounds.bookings SET google_event_id = $1 WHERE id = $2`,
-                [googleEventId, bookingId]
-            );
 
             createdBookings.push({
                 id: bookingId,
                 date,
                 time,
-                google_event_id: googleEventId,
+                google_event_id: '',
                 cancellation_token: cancellationToken,
             });
         }
 
         await client.query('COMMIT');
+        committed = true;
+
+        // Diary entries, five at a time. One that fails leaves its booking in
+        // place without an entry and is reported, not undone.
+        let calendarFailures = 0;
+        for (let i = 0; i < calendarQueue.length; i += 5) {
+            await Promise.all(
+                calendarQueue.slice(i, i + 5).map(async (item) => {
+                    try {
+                        const calendarResponse = await calendar.events.insert({
+                            calendarId: getCalendarId(),
+                            requestBody: item.event,
+                        });
+                        const googleEventId = calendarResponse.data.id || '';
+                        await pool.query(
+                            `UPDATE hunters_hounds.bookings SET google_event_id = $1 WHERE id = $2`,
+                            [googleEventId, item.bookingId]
+                        );
+                        const created = createdBookings.find((b) => b.id === item.bookingId);
+                        if (created) created.google_event_id = googleEventId;
+                    } catch (calendarError) {
+                        calendarFailures++;
+                        console.error(`[Recurring] calendar entry failed for booking ${item.bookingId}:`, calendarError);
+                    }
+                })
+            );
+        }
 
         // 3. Send confirmation email
         // Summed from each booking's own price rather than multiplied out, so a
@@ -438,7 +464,7 @@ export async function POST(request: NextRequest) {
 📆 ${format(parse(start_date, 'yyyy-MM-dd', new Date()), 'MMM d')} → ${format(parse(end_date, 'yyyy-MM-dd', new Date()), 'MMM d')}
 👤 ${owner.owner_name} (${owner.phone})
 🐾 ${dogNames}
-🎯 ${confirmed_dates.length} bookings created
+🎯 ${createdBookings.length} bookings created${calendarFailures > 0 ? `\n⚠️ ${calendarFailures} of them have NO calendar entry (Google refused); add those by hand` : ''}
 ${skipped_dates.length > 0 ? `⏭️ ${skipped_dates.length} dates skipped` : ''}
 ${totalPrice ? `💰 Total: £${totalPrice.toFixed(2)}` : ''}
 📍 ${addressLabel}
@@ -471,12 +497,17 @@ ${totalPrice ? `💰 Total: £${totalPrice.toFixed(2)}` : ''}
             })),
             total_price: totalPrice,
             skipped_by_walk_limit: skippedByLimit,
+            calendar_failures: calendarFailures,
             message: `Successfully created ${createdBookings.length} recurring bookings${skippedByLimit.length > 0 ? ` (${skippedByLimit.length} skipped due to walk limit)` : ''}`,
         });
 
     } catch (error) {
-        await client.query('ROLLBACK');
+        if (began && !committed) await client.query('ROLLBACK').catch(() => {});
         console.error("Error creating recurring booking:", error);
+        if (committed) {
+            // The series is saved; only something after it (email, message) failed.
+            return NextResponse.json({ success: true, message: "The series was created, but a confirmation step failed. Check the bookings list." });
+        }
         return NextResponse.json(
             { error: "Failed to create recurring booking" },
             { status: 500 }

@@ -105,6 +105,7 @@ export async function POST(request: NextRequest) {
         let alreadyOptimized = 0;
         let failed = 0;
         let remaining = 0;
+        let missing = 0;
         let remuxed = 0;
         let transcoded = 0;
         let bytesBefore = 0;
@@ -133,6 +134,22 @@ export async function POST(request: NextRequest) {
             // it runs for every row regardless of budget.
             if (await hasCurrentMarker(row.filename)) {
                 alreadyOptimized++;
+                continue;
+            }
+
+            // The original has been cleared (it is safely copied elsewhere).
+            // There is nothing to encode from: if the streamed copy is there
+            // the video is done; if neither is, say so once without using up
+            // the batch. This used to count as a failure on every press and
+            // could fill the whole batch with files that can never succeed.
+            if (!(await fs.access(resolved).then(() => true, () => false))) {
+                if (await fs.access(optimizedPath).then(() => true, () => false)) {
+                    await markVideoOptimized(row.filename);
+                    alreadyOptimized++;
+                } else {
+                    missing++;
+                    if (errors.length < 20) errors.push(`${row.filename}: no copy of this video on the server`);
+                }
                 continue;
             }
 
@@ -193,6 +210,7 @@ export async function POST(request: NextRequest) {
             optimized,
             alreadyOptimized,
             failed,
+            missing,
             remaining,
             remuxed,
             transcoded,

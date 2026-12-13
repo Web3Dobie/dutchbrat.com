@@ -731,22 +731,48 @@ export default function NewsletterPage() {
         setError(null);
 
         try {
-            const res = await fetch("/api/dog-walking/admin/newsletter/send", {
+            const post = (resume: boolean) => fetch("/api/dog-walking/admin/newsletter/send", {
                 method: "POST",
                 headers: { "Content-Type": "application/json" },
                 credentials: "include",
                 body: JSON.stringify({
-                    newsletter_id: currentNewsletterId
+                    newsletter_id: currentNewsletterId,
+                    ...(resume ? { resume: true } : {}),
                 })
             });
 
-            const data = await res.json();
+            let res = await post(false);
+            let data = await res.json();
+            let total = 0;
+
+            // Already sent, but some subscribers never got it (the send stopped
+            // half way): offer to send to those only.
+            if (res.status === 409 && data.missed > 0) {
+                if (!confirm(`This newsletter has already been sent, but ${data.missed} subscriber(s) did not receive it. Send it to them now? Nobody will get it twice.`)) {
+                    return;
+                }
+                res = await post(true);
+                data = await res.json();
+            }
 
             if (!res.ok) {
                 throw new Error(data.error || "Failed to send newsletter");
             }
+            total += data.sent_count || 0;
 
-            setSuccessMessage(`Newsletter sent to ${data.sent_count} subscribers!`);
+            // Some emails were refused: offer one more go at those.
+            if (data.failed_count > 0 &&
+                confirm(`${data.sent_count} sent, but ${data.failed_count} could not be delivered. Try those ${data.failed_count} again now?`)) {
+                const retry = await post(true);
+                const retryData = await retry.json();
+                if (retry.ok) total += retryData.sent_count || 0;
+                data = { ...data, failed_count: retry.ok ? retryData.failed_count : data.failed_count };
+            }
+
+            setSuccessMessage(
+                `Newsletter sent to ${total} subscribers` +
+                (data.failed_count > 0 ? `; ${data.failed_count} could not be delivered. Press Send again later to retry those.` : "!")
+            );
             fetchData(); // Refresh list
         } catch (err: any) {
             setError(err.message);
