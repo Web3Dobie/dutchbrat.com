@@ -164,6 +164,44 @@ export function getQuickWalkPrice(dogCount: number, when: Date | string): number
     return priceBookFor(when).walk[30][normaliseDogCount(dogCount)];
 }
 
+/**
+ * The price a walk should carry after it is moved (and perhaps changed in
+ * length or between solo and quick).
+ *
+ * Rates apply by the date of the walk, so a walk at the list price for its old
+ * date takes the list price for its new one. A price that is NOT the list
+ * price was set on purpose (a free loyalty walk, a discount, a legacy rate)
+ * and is kept as long as the walk itself is the same length and kind. An
+ * unpriced walk (null) stays unpriced. Services without a walk rate card are
+ * returned unchanged.
+ */
+export function repriceMovedWalk(o: {
+    oldService: string;
+    newService: string;
+    oldDuration: number | null;
+    newDuration: number | null;
+    dogCount: number;
+    oldStart: Date | string;
+    newStart: Date | string;
+    currentPrice: number | null;
+}): number | null {
+    const card = (service: string, duration: number | null, when: Date | string): number | null => {
+        const kind = (service || '').toLowerCase();
+        if (kind === 'quick') return getQuickWalkPrice(o.dogCount, when);
+        if (kind === 'solo' && (duration === 60 || duration === 120)) return getSoloWalkPrice(duration, o.dogCount, when);
+        return null;
+    };
+    const newCard = card(o.newService, o.newDuration, o.newStart);
+    if (newCard === null || o.currentPrice === null) return o.currentPrice;
+    const oldCard = card(o.oldService, o.oldDuration, o.oldStart);
+    const wasListPrice = oldCard !== null && Math.abs(o.currentPrice - oldCard) < 0.005;
+    const oldKind = (o.oldService || '').toLowerCase();
+    const newKind = (o.newService || '').toLowerCase();
+    const sameWalk = oldKind === newKind && (newKind === 'quick' || o.oldDuration === o.newDuration);
+    if (wasListPrice) return newCard;
+    return sameWalk ? o.currentPrice : newCard;
+}
+
 /** Any walk duration, one lookup. Returns 0 for an unknown duration. */
 export function getWalkPrice(
     duration: number,

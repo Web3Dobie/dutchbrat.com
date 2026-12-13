@@ -12,6 +12,8 @@ import { getWalkLimitForDate } from '@/lib/walkLimit';
 import { requireOwner } from '@/lib/customerAuth';
 import { SHARED_WALK_LOCKED_MESSAGE } from '@/lib/sharedWalk';
 import { setBookingActor, clientActor } from '@/lib/bookingHistory';
+import { getWalkFreeRanges, slotIsFree, lockBookingDays, londonDay } from '@/lib/walkAvailability';
+import { repriceMovedWalk } from '@/lib/pricing';
 
 // Database Connection
 const pool = getPool();
@@ -87,6 +89,7 @@ export async function POST(request: NextRequest) {
                 b.price_pounds,
                 b.google_event_id,
                 b.shared_walk_id,
+                b.dog_id_2,
                 o.owner_name,
                 o.phone,
                 o.email,
@@ -105,7 +108,7 @@ export async function POST(request: NextRequest) {
             LEFT JOIN hunters_hounds.dogs d2 ON b.dog_id_2 = d2.id
             WHERE b.id = $1 AND b.status = 'confirmed' AND b.owner_id = $2
             GROUP BY b.id, b.service_type, b.booking_type, b.start_time, b.end_time, b.duration_minutes,
-                     b.status, b.price_pounds, b.google_event_id, b.shared_walk_id, o.owner_name, o.phone, o.email, o.address;
+                     b.status, b.price_pounds, b.google_event_id, b.shared_walk_id, b.dog_id_2, o.owner_name, o.phone, o.email, o.address;
         `;
 
         const bookingResult = await client.query(bookingQuery, [data.booking_id, auth.ownerId]);
@@ -175,8 +178,26 @@ export async function POST(request: NextRequest) {
             }
         }
 
+        // A walk or meet & greet is checked exactly as a new booking is, by the
+        // same calculation that offered the slot (lib/walkAvailability.ts), with
+        // this booking's own calendar event left out. The database comparison
+        // further down refused any walk that fell inside a multi-day sitting,
+        // although the calendar had just offered it; it now decides only for
+        // sittings being moved.
+        if (booking.booking_type === 'single') {
+            const slotDay = londonDay(newStartTime);
+            await lockBookingDays(client, [slotDay]);
+            const freeRanges = await getWalkFreeRanges(slotDay, { excludeBookingId: Number(data.booking_id) });
+            if (!slotIsFree(freeRanges, newStartTime, newEndTime)) {
+                await client.query("ROLLBACK");
+                return NextResponse.json(
+                    { error: "Sorry, that time is no longer free. Please pick another time." },
+                    { status: 409 }
+                );
+            }
+        }
+
         // Check for time conflicts with OTHER bookings (explicitly exclude the booking being rescheduled)
-        // Also exclude long dog sittings (6+ hours) which can coexist with walks (per V11.1)
         const bookingIdNum = parseInt(String(data.booking_id));
 
         console.log(`Reschedule check: booking_id=${bookingIdNum}, new_start=${data.new_start_time}, new_end=${data.new_end_time}`);
@@ -228,7 +249,7 @@ export async function POST(request: NextRequest) {
             return true; // This is a real conflict
         });
 
-        if (actualConflicts.length > 0) {
+        if (booking.booking_type !== 'single' && actualConflicts.length > 0) {
             console.log(`Reschedule conflict found: booking ${bookingIdNum} conflicts with bookings:`,
                 actualConflicts.map(r => `id=${r.id} (${r.start_time} - ${r.end_time})`).join(', '));
             await client.query("ROLLBACK");
@@ -245,6 +266,24 @@ export async function POST(request: NextRequest) {
         const newDurationMinutes = Math.round((newEndTime.getTime() - newStartTime.getTime()) / (1000 * 60));
         const durationToStore = booking.booking_type === 'single' ? newDurationMinutes : null;
 
+        // Rates go by the date of the walk: a walk at list price takes the list
+        // price for its new date (and new length). See repriceMovedWalk.
+        const currentPrice = booking.price_pounds === null ? null : parseFloat(booking.price_pounds);
+        const newPrice = booking.booking_type === 'single'
+            ? repriceMovedWalk({
+                oldService: booking.service_type,
+                newService: newServiceType,
+                oldDuration: booking.duration_minutes,
+                newDuration: newDurationMinutes,
+                dogCount: booking.dog_id_2 ? 2 : 1,
+                oldStart: booking.old_start_time,
+                newStart: newStartTime,
+                currentPrice,
+            })
+            : currentPrice;
+        const priceChanged = newPrice !== currentPrice;
+        booking.price_pounds = newPrice; // the calendar, email and Telegram below show the new price
+
         // 1. Update booking in database
         const updateQuery = `
             UPDATE hunters_hounds.bookings
@@ -252,7 +291,8 @@ export async function POST(request: NextRequest) {
                 start_time = $2,
                 end_time = $3,
                 duration_minutes = $4,
-                service_type = $5
+                service_type = $5,
+                price_pounds = $6
             WHERE id = $1;
         `;
 
@@ -262,7 +302,11 @@ export async function POST(request: NextRequest) {
             data.new_end_time,
             durationToStore,
             newServiceType,
+            newPrice,
         ]);
+        if (priceChanged) {
+            console.log(`Reschedule re-priced booking ${bookingIdNum}: £${currentPrice} -> £${newPrice}`);
+        }
 
         // 2. Update Google Calendar event
         const serviceDisplayName = getServiceDisplayName(newServiceType);

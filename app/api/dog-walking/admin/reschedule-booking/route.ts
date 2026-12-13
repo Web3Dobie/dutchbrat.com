@@ -10,6 +10,7 @@ import { getPool } from '@/lib/database';
 import { getCalendar, getCalendarId } from '@/lib/googleCalendar';
 import { isAuthenticated, unauthorizedResponse } from "@/lib/auth";
 import { setBookingActor, adminActor } from "@/lib/bookingHistory";
+import { repriceMovedWalk } from "@/lib/pricing";
 
 // Database Connection
 const pool = getPool();
@@ -81,6 +82,8 @@ export async function POST(request: NextRequest) {
                 b.duration_minutes,
                 b.status,
                 b.price_pounds,
+                b.dog_id_2,
+                b.shared_walk_id,
                 b.google_event_id,
                 o.owner_name,
                 o.phone,
@@ -100,7 +103,7 @@ export async function POST(request: NextRequest) {
             LEFT JOIN hunters_hounds.dogs d2 ON b.dog_id_2 = d2.id
             WHERE b.id = $1 AND b.status = 'confirmed'
             GROUP BY b.id, b.service_type, b.booking_type, b.start_time, b.end_time, b.duration_minutes,
-                     b.status, b.price_pounds, b.google_event_id, o.owner_name, o.phone, o.email, o.address;
+                     b.status, b.price_pounds, b.google_event_id, b.dog_id_2, b.shared_walk_id, o.owner_name, o.phone, o.email, o.address;
         `;
 
         const bookingResult = await client.query(bookingQuery, [data.booking_id]);
@@ -189,13 +192,36 @@ export async function POST(request: NextRequest) {
         const newDurationMinutes = Math.round((newEndTime.getTime() - newStartTime.getTime()) / (1000 * 60));
         const durationToStore = booking.booking_type === 'single' ? newDurationMinutes : null;
 
+        // Rates go by the date of the walk: a walk at list price takes the list
+        // price for its new date (and new length); a price set on purpose is
+        // kept. See repriceMovedWalk. A shared walk has its own rate and is
+        // left alone here.
+        const currentPrice = booking.price_pounds === null ? null : parseFloat(booking.price_pounds);
+        const newPrice = booking.booking_type === 'single' && !booking.shared_walk_id
+            ? repriceMovedWalk({
+                oldService: booking.service_type,
+                newService: booking.service_type,
+                oldDuration: booking.duration_minutes,
+                newDuration: newDurationMinutes,
+                dogCount: booking.dog_id_2 ? 2 : 1,
+                oldStart: booking.old_start_time,
+                newStart: newStartTime,
+                currentPrice,
+            })
+            : currentPrice;
+        if (newPrice !== currentPrice) {
+            console.log(`[Admin] Reschedule re-priced booking ${bookingIdNum}: £${currentPrice} -> £${newPrice}`);
+        }
+        booking.price_pounds = newPrice; // the calendar, email and Telegram below show the new price
+
         // 1. Update booking in database
         const updateQuery = `
             UPDATE hunters_hounds.bookings
             SET
                 start_time = $2,
                 end_time = $3,
-                duration_minutes = $4
+                duration_minutes = $4,
+                price_pounds = $5
             WHERE id = $1;
         `;
 
@@ -203,7 +229,8 @@ export async function POST(request: NextRequest) {
             data.booking_id,
             data.new_start_time,
             data.new_end_time,
-            durationToStore
+            durationToStore,
+            newPrice,
         ]);
 
         // 2. Update Google Calendar event
