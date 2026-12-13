@@ -116,24 +116,31 @@ export async function GET(
             return mediaError('Unsupported file type', 400)
         }
 
-        // Confirm the file exists before handing off, so a missing file is a clean
-        // 404 here rather than an nginx-level error after the redirect.
-        try {
-            await fs.stat(resolvedPath)
-        } catch {
-            return mediaError('File not found', 404)
-        }
-
-        // For videos, prefer the optimized version if one exists. Only the path
-        // handed to nginx changes; authorisation above was done on the requested path.
+        // For videos, prefer the optimized version. Look for it FIRST: the nightly
+        // prune (scripts/prune-original-videos.py) deletes original videos once they
+        // are backed up, so the requested originals/<name> is usually gone and only
+        // optimized/<name> remains. Only the path handed to nginx changes;
+        // authorisation above was done on the requested path.
         let servePath = filePath
+        let found = false
         if (isVideoFile(ext)) {
             const filename = path.basename(resolvedPath)
             try {
                 await fs.stat(path.join(OPTIMIZED_DIR, filename))
                 servePath = `optimized/${filename}`
+                found = true
             } catch {
-                // No optimized version; serve what was asked for.
+                // No optimized version; fall back to what was asked for.
+            }
+        }
+
+        // Confirm the file exists before handing off, so a missing file is a clean
+        // 404 here rather than an nginx-level error after the redirect.
+        if (!found) {
+            try {
+                await fs.stat(resolvedPath)
+            } catch {
+                return mediaError('File not found', 404)
             }
         }
 

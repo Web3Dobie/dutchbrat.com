@@ -1,12 +1,18 @@
 // OPTIONAL: Create API endpoint for database checking
 // File: app/api/admin/check-database/route.ts
 
-import { NextResponse } from "next/server";
+import { NextResponse, type NextRequest } from "next/server";
 import { getPool } from '@/lib/database';
+import { isAuthenticated, unauthorizedResponse } from '@/lib/auth';
+
+export const dynamic = 'force-dynamic';
 
 const pool = getPool();
 
-export async function GET() {
+export async function GET(request: NextRequest) {
+    // Returns client names, phones and emails: admin only.
+    if (!isAuthenticated(request)) return unauthorizedResponse();
+
     try {
         // Quick stats check
         const statsQuery = `
