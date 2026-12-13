@@ -147,6 +147,10 @@ export async function POST(request: NextRequest) {
     try {
         await client.query('BEGIN');
         await setBookingActor(client, clientActor(request, 'loyalty card redeemed'));
+        // One redemption at a time per client: two at the same moment both saw
+        // the card as unused. The unique indexes in
+        // sql/loyalty_redemptions_unique.sql are the backstop.
+        await client.query(`SELECT pg_advisory_xact_lock(hashtext('hh-loyalty:' || $1::text))`, [owner_id]);
 
         // 1. Compute qualifying walks and cards
         const cardsQuery = `
@@ -239,6 +243,15 @@ export async function POST(request: NextRequest) {
             );
         }
 
+        // No price yet is not the same as free: a card cannot be spent on a
+        // booking that has not been priced.
+        if (booking.price_pounds === null) {
+            await client.query('ROLLBACK');
+            return NextResponse.json(
+                { error: "This booking has not been priced yet. Please ask Ernesto before redeeming a card against it." },
+                { status: 400 }
+            );
+        }
         const bookingPrice = parseFloat(booking.price_pounds || 0);
         // A free walk is redeemed now, so it is valued at today's rates.
         const rewardTier = getRewardTier(avgPrice, new Date());
