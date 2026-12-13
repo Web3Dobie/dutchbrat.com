@@ -149,7 +149,7 @@ export default function TrafficPage() {
                 </div>
                 <div style={s.tile}>
                     <div style={s.tileNumber}>{data.totals.clients}</div>
-                    <div style={s.tileLabel}>Logged-in clients who visited</div>
+                    <div style={s.tileLabel}>Logged-in clients who visited{data.days > 30 ? " (last 30 days)" : ""}</div>
                 </div>
                 <div style={s.tile}>
                     <div style={s.tileNumber}>{data.totals.festive}</div>
