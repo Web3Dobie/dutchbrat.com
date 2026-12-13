@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState, useEffect, useMemo } from "react";
+import React, { useState, useEffect, useMemo, useRef } from "react";
 import Link from "next/link";
 import { getServiceDisplayName } from "@/lib/serviceTypes";
 
@@ -76,17 +76,22 @@ export default function ManageBookings() {
         events: { id: string; when: string; action: string; who: string; details: string[] }[];
     } | null>(null);
 
+    // Only the most recent request may fill the panel: opening a second
+    // booking's history while the first was still loading could show the wrong one.
+    const historyRequest = useRef(0);
     const fetchHistory = async (bookingId: number) => {
+        const mine = ++historyRequest.current;
         setHistoryData(null);
         setModalLoading(true);
         try {
             const response = await fetch(`/api/dog-walking/admin/bookings/${bookingId}/history`, { credentials: 'include' });
             if (!response.ok) throw new Error("Failed to load history");
-            setHistoryData(await response.json());
+            const body = await response.json();
+            if (mine === historyRequest.current) setHistoryData(body);
         } catch (err: any) {
-            setModalError("Could not load the history for this booking.");
+            if (mine === historyRequest.current) setModalError("Could not load the history for this booking.");
         } finally {
-            setModalLoading(false);
+            if (mine === historyRequest.current) setModalLoading(false);
         }
     };
 

@@ -166,8 +166,7 @@ export async function PUT(
 
         return NextResponse.json(
             {
-                error: "Database error occurred while updating address",
-                details: error instanceof Error ? error.message : "Unknown error"
+                error: "Database error occurred while updating address"
             },
             { status: 500 }
         );
@@ -258,8 +257,7 @@ export async function DELETE(
 
         return NextResponse.json(
             {
-                error: "Database error occurred while deleting address",
-                details: error instanceof Error ? error.message : "Unknown error"
+                error: "Database error occurred while deleting address"
             },
             { status: 500 }
         );

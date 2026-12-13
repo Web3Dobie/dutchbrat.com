@@ -109,7 +109,9 @@ export async function GET(request: NextRequest, { params }: RouteParams) {
                 end_date: format(new Date(series.end_date), 'yyyy-MM-dd'),
                 service_type: series.service_type,
                 duration_minutes: series.duration_minutes,
-                notes: series.notes,
+                // Admin notes can name another client (a shared walk's partner):
+                // never sent to a client.
+                notes: actor.kind === 'admin' ? series.notes : null,
                 created_at: series.created_at,
                 owner: {
                     id: series.owner_id,

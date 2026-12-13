@@ -17,6 +17,7 @@ import { getCalendar, getCalendarId } from '@/lib/googleCalendar';
 import { getWalkLimitForDate } from '@/lib/walkLimit';
 import { getWalkFreeRanges } from '@/lib/walkAvailability';
 import { getOwnerIdFromSession } from '@/lib/customerAuth';
+import { isAuthenticated } from '@/lib/auth';
 
 // --- Database Connection (for exclude_booking_id lookup) ---
 const pool = getPool();
@@ -68,6 +69,23 @@ async function noteCheck(request: NextRequest, response: NextResponse): Promise<
     } catch (err) {
         console.error("[availability] check not recorded:", (err as Error).message);
     }
+}
+
+/**
+ * exclude_booking_id is for a client moving their own booking. Honoured for
+ * the booking's owner and the admin only: for anyone else it revealed whether
+ * a slot was taken by one particular booking.
+ */
+async function allowedExclusion(request: NextRequest, raw: string | null, sessionOwnerId: number | null): Promise<number | null> {
+    const id = raw ? parseInt(raw, 10) : NaN;
+    if (!Number.isInteger(id)) return null;
+    if (isAuthenticated(request)) return id;
+    if (sessionOwnerId === null) return null;
+    const owned = await pool.query(
+        'SELECT 1 FROM hunters_hounds.bookings WHERE id = $1 AND owner_id = $2',
+        [id, sessionOwnerId]
+    );
+    return owned.rows.length > 0 ? id : null;
 }
 
 export async function GET(request: NextRequest) {
@@ -126,7 +144,7 @@ async function computeAvailability(request: NextRequest): Promise<NextResponse> 
 
         // 4-8. Free ranges within working hours (shared with the booking routes).
         const availableRanges = await getWalkFreeRanges(dateQuery, {
-            excludeBookingId: excludeBookingId ? parseInt(excludeBookingId) : null,
+            excludeBookingId: await allowedExclusion(request, excludeBookingId, sessionOwnerId),
         });
 
         // 9. Format the final ranges in London time.

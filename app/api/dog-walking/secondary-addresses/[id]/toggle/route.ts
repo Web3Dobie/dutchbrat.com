@@ -145,8 +145,7 @@ export async function PATCH(
 
         return NextResponse.json(
             {
-                error: "Database error occurred while updating address status",
-                details: error instanceof Error ? error.message : "Unknown error"
+                error: "Database error occurred while updating address status"
             },
             { status: 500 }
         );

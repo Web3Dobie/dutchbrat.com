@@ -80,8 +80,7 @@ export async function GET(request: NextRequest) {
         console.error("Failed to fetch secondary addresses:", error);
         return NextResponse.json(
             {
-                error: "Database error occurred while fetching addresses",
-                details: error instanceof Error ? error.message : "Unknown error"
+                error: "Database error occurred while fetching addresses"
             },
             { status: 500 }
         );
@@ -203,8 +202,7 @@ export async function POST(request: NextRequest) {
 
         return NextResponse.json(
             {
-                error: "Database error occurred while creating address",
-                details: error instanceof Error ? error.message : "Unknown error"
+                error: "Database error occurred while creating address"
             },
             { status: 500 }
         );

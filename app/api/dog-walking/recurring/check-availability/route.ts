@@ -318,12 +318,15 @@ function findAlternativeTimes(
         // Generate possible start times on the quarter-hour grid the booking form offers
         let current = new Date(range.start);
         while (current.getTime() + durationMinutes * 60000 <= range.end.getTime()) {
-            const timeStr = format(current, 'HH:mm');
-            const distance = Math.abs(current.getHours() * 60 + current.getMinutes() - preferredMinutes);
+            // London wall-clock time: the server runs in UTC, which is an hour
+            // behind all summer.
+            const local = new TZDate(current, TIMEZONE);
+            const timeStr = format(local, 'HH:mm');
+            const distance = Math.abs(local.getHours() * 60 + local.getMinutes() - preferredMinutes);
 
             alternatives.push({
                 time: timeStr,
-                displayTime: format(current, 'h:mm a'),
+                displayTime: format(local, 'h:mm a'),
                 distance
             });
 

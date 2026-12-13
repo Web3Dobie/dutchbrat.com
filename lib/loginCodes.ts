@@ -146,27 +146,34 @@ export async function verifyLoginCode(
     if (row.is_expired) return { ok: false, reason: 'expired' };
     if (row.attempts >= MAX_ATTEMPTS) return { ok: false, reason: 'too_many_attempts' };
 
+    // Take one of the attempts BEFORE comparing, in a single statement. The
+    // count used to be read first and raised afterwards, so many guesses sent
+    // at the same moment all saw "attempts so far: 0" and all got a go.
+    const claimed = await client.query(
+        `UPDATE hunters_hounds.login_codes
+            SET attempts = attempts + 1
+          WHERE id = $1 AND attempts < $2 AND used_at IS NULL
+          RETURNING attempts`,
+        [row.id, MAX_ATTEMPTS]
+    );
+    if (claimed.rows.length === 0) return { ok: false, reason: 'too_many_attempts' };
+    const attemptsNow: number = claimed.rows[0].attempts;
+
     const provided = Buffer.from(hashCode(code.trim()));
     const expected = Buffer.from(row.code_hash);
     const matches =
         provided.length === expected.length && crypto.timingSafeEqual(provided, expected);
 
     if (!matches) {
-        const bumped = await client.query(
-            `UPDATE hunters_hounds.login_codes
-                SET attempts = attempts + 1
-              WHERE id = $1
-              RETURNING attempts`,
-            [row.id]
-        );
-        const attempts = bumped.rows[0]?.attempts ?? MAX_ATTEMPTS;
-        return { ok: false, reason: attempts >= MAX_ATTEMPTS ? 'too_many_attempts' : 'wrong_code' };
+        return { ok: false, reason: attemptsNow >= MAX_ATTEMPTS ? 'too_many_attempts' : 'wrong_code' };
     }
 
-    await client.query(
-        `UPDATE hunters_hounds.login_codes SET used_at = NOW() WHERE id = $1`,
+    // Only one request can use a code.
+    const used = await client.query(
+        `UPDATE hunters_hounds.login_codes SET used_at = NOW() WHERE id = $1 AND used_at IS NULL RETURNING id`,
         [row.id]
     );
+    if (used.rows.length === 0) return { ok: false, reason: 'no_code' };
 
     return { ok: true, ownerId };
 }
@@ -259,6 +266,8 @@ export async function resolveLoginTarget(
             `SELECT id, owner_name, email, partner_email
                FROM hunters_hounds.owners
               WHERE LOWER(email) = LOWER($1) OR LOWER(partner_email) = LOWER($1)
+              -- An account's own address wins over another account's partner address.
+              ORDER BY (LOWER(email) = LOWER($1)) DESC, id
               LIMIT 1`,
             [trimmed]
         );

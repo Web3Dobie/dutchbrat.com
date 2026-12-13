@@ -36,6 +36,8 @@ export async function PUT(
                 { status: 400 }
             );
         }
+        // The form may send the price as text; everything below treats it as a number.
+        if (data.price !== null) data.price = Number(data.price);
 
         const client = await pool.connect();
 

@@ -5,7 +5,7 @@ import path from 'path'
 import { getPool } from '@/lib/database'
 import { getOwnerIdFromSession } from '@/lib/customerAuth'
 import { isAuthenticated } from '@/lib/auth'
-import { isParticipantAuthenticated } from '@/lib/helpingPawsAuth'
+import { getParticipantId } from '@/lib/helpingPawsAuth'
 
 // Client media mounted from host via docker volume
 const CLIENT_MEDIA_DIR = "/app/client-media";
@@ -69,10 +69,21 @@ function mediaError(message: string, status: number) {
  */
 async function isAuthorisedForFile(request: NextRequest, filePath: string): Promise<boolean> {
     if (isAuthenticated(request)) return true
-    if (isParticipantAuthenticated(request)) return true
-
-    const ownerId = getOwnerIdFromSession(request)
-    if (ownerId === null) return false
+    // A Helping Paws participant is shown a video of the dog belonging to the
+    // client account they are linked to (helping_paws.participants.hh_owner_id),
+    // and may fetch that client's files only. Until 2026-12-13 any participant
+    // could fetch any client's media by name.
+    let ownerId = getOwnerIdFromSession(request)
+    if (ownerId === null) {
+        const participantId = getParticipantId(request)
+        if (participantId === null) return false
+        const linked = await pool.query(
+            `SELECT hh_owner_id FROM helping_paws.participants WHERE id = $1`,
+            [participantId]
+        )
+        ownerId = linked.rows[0]?.hh_owner_id ?? null
+        if (ownerId === null) return false
+    }
 
     const client = await pool.connect()
     try {
